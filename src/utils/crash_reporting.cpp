@@ -23,7 +23,7 @@
 
 #include <string.h>
 
-#if defined(WIN32) && !defined(DEBUG)
+#if defined(WIN32) && !defined(DEBUG) && !defined(UWP_BUILD)
     // --------------------- Windows version -----------------
     #include <windows.h>
     #include <dbghelp.h>

@@ -825,8 +825,14 @@ void PostProcessing::renderGaussian6Blur(const FrameBuffer &in_fbo,
            in_fbo.getHeight() == auxiliary.getHeight());
     float inv_width = 1.0f / in_fbo.getWidth();
     float inv_height = 1.0f / in_fbo.getHeight();
+    bool use_compute_blur = CVS->supportsComputeShadersFiltering();
+#if defined(UWP_BUILD)
+    // Using the fallback blur here. The compute path works right up until
+    // libgallium craps itself.
+    use_compute_blur = false;
+#endif
 
-    if (!CVS->supportsComputeShadersFiltering())
+    if (!use_compute_blur)
     {
         auxiliary.bind();
         glClear(GL_COLOR_BUFFER_BIT);
@@ -902,14 +908,18 @@ void PostProcessing::renderGaussian9TapBlur(const FrameBuffer &in_fbo,
 {
     assert(in_fbo.getWidth() == auxiliary.getWidth() &&
            in_fbo.getHeight() == auxiliary.getHeight());
-     
+    bool use_compute_blur = CVS->supportsComputeShadersFiltering();
+#if defined(UWP_BUILD)
+    // Same story as bloom. The compute blur starts fine, then Mesa craps itself.
+    use_compute_blur = false;
+#endif
 #if !defined(USE_GLES2)
-    if (CVS->supportsComputeShadersFiltering())
+    if (use_compute_blur)
         glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);
 #endif
 
     {
-        if (!CVS->supportsComputeShadersFiltering())
+        if (!use_compute_blur)
         {
             auxiliary.bind();
             Gaussian9TapHShader::getInstance()->render(in_fbo,
@@ -928,12 +938,12 @@ void PostProcessing::renderGaussian9TapBlur(const FrameBuffer &in_fbo,
     }
     
 #if !defined(USE_GLES2)
-    if (CVS->supportsComputeShadersFiltering())
+    if (use_compute_blur)
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
 #endif
         
     {
-        if (!CVS->supportsComputeShadersFiltering())
+        if (!use_compute_blur)
         {
             in_fbo.bind();
             Gaussian9TapVShader::getInstance()->render(auxiliary,
@@ -952,7 +962,7 @@ void PostProcessing::renderGaussian9TapBlur(const FrameBuffer &in_fbo,
     }
     
 #if !defined(USE_GLES2)
-    if (CVS->supportsComputeShadersFiltering())
+    if (use_compute_blur)
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
 #endif
 }   // renderGaussian9TapBlur

@@ -2205,10 +2205,13 @@ void debugLoop()
 #endif
 
 // ----------------------------------------------------------------------------
+// SDL owns the WinRT entry point. The wrapper calls the real game main directly.
 #if defined(ANDROID)
 int android_main(int argc, char *argv[])
 #elif defined(IOS_STK)
 int ios_main(int argc, char *argv[])
+#elif defined(UWP_BUILD)
+extern "C" int stk_main(int argc, char *argv[])
 #else
 int main(int argc, char *argv[])
 #endif
@@ -2727,7 +2730,7 @@ int main(int argc, char *argv[])
 }   // main
 
 // ============================================================================
-#ifdef WIN32
+#if defined(WIN32) && !defined(UWP_BUILD)
 //routine for running under windows
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                      LPSTR lpCmdLine, int nCmdShow)

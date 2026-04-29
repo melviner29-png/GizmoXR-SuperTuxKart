@@ -102,6 +102,10 @@ void OptionsScreenDisplay::init()
 
     CheckBoxWidget* full = getWidget<CheckBoxWidget>("fullscreen");
     assert( full != NULL );
+#if defined(UWP_BUILD)
+    // Xbox is always fullscreen. Hide the desktop toggles and keep the value honest.
+    UserConfigParams::m_fullscreen = true;
+#endif
     full->setState( UserConfigParams::m_fullscreen );
     
     CheckBoxWidget* rememberWinpos = getWidget<CheckBoxWidget>("rememberWinpos");
@@ -138,7 +142,7 @@ void OptionsScreenDisplay::init()
     applyBtn->setActive(!in_game);
     OptionsCommon::updatePauseTooltip(applyBtn, in_game);
 
-#if defined(MOBILE_STK) || defined(__SWITCH__)
+#if defined(MOBILE_STK) || defined(__SWITCH__) || defined(UWP_BUILD)
     applyBtn->setVisible(false);
     full->setVisible(false);
     getWidget<LabelWidget>("fullscreenText")->setVisible(false);
@@ -203,6 +207,13 @@ void OptionsScreenDisplay::configResolutionsList()
     bool found_1024_768 = false;
     bool found_1280_720 = false;
 
+#if defined(UWP_BUILD)
+    // The shell owns the surface size. Fake desktop resolutions stay out of the list.
+    r.width  = UserConfigParams::m_real_width;
+    r.height = UserConfigParams::m_real_height;
+    r.fullscreen = true;
+    m_resolutions.push_back(r);
+#else
     for (int n=0; n<amount; n++)
     {
         r.width  = modes[n].getWidth();
@@ -269,6 +280,7 @@ void OptionsScreenDisplay::configResolutionsList()
         r.fullscreen = false;
         m_resolutions.push_back(r);
     }
+#endif
 #endif
 
     // Sort resolutions by size

@@ -72,7 +72,10 @@ namespace Online
         return false;
 #else
 
-#if defined(_WIN32) || defined(__APPLE__) || (!defined(__ANDROID__) && (defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__HAIKU__)))
+#if defined(UWP_BUILD)
+        // ShellExecuteA is desktop code. Xbox can show links, not launch them yet.
+        return false;
+#elif defined(_WIN32) || defined(__APPLE__) || (!defined(__ANDROID__) && (defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__HAIKU__)))
         return true;
 #elif SDL_VERSION_ATLEAST(2, 0, 14)
         return true;
@@ -87,7 +90,10 @@ namespace Online
     {
 #ifndef SERVER_ONLY
 
-#if defined(_WIN32)
+#if defined(UWP_BUILD)
+        // Waiting for a real UWP launcher flow. No pretending this opened.
+        Log::info("OpenURL", "UWP build cannot open URL yet: %s", url.c_str());
+#elif defined(_WIN32)
         ShellExecuteA(NULL, "open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
 #elif defined(IOS_STK)
         irr::CIrrDeviceiOS::openURLiOS(url.c_str());

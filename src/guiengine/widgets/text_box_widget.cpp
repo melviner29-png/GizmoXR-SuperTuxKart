@@ -179,10 +179,16 @@ EventPropagation TextBoxWidget::focused(const int playerID)
 {
     assert(playerID == 0); // No support for multiple players in text areas!
 
+#if defined(UWP_BUILD)
+    // Controller focus can land here quietly. A opens the Xbox keyboard.
+    setWithinATextBox(false);
+    return EVENT_LET;
+#else
     // special case : to work, the text box must receive "irrLicht focus", STK focus is not enough
     GUIEngine::getGUIEnv()->setFocus(m_element);
     setWithinATextBox(true);
     return EVENT_LET;
+#endif
 }
 
 // -----------------------------------------------------------------------------
@@ -228,6 +234,12 @@ void TextBoxWidget::setActive(bool active)
 
 EventPropagation TextBoxWidget::onActivationInput(const int playerID)
 {
+#if defined(UWP_BUILD)
+    // Only hand Irrlicht the field once the player actually edits it.
+    GUIEngine::getGUIEnv()->setFocus(m_element);
+    setWithinATextBox(true);
+#endif
+
     if (GUIEngine::ScreenKeyboard::shouldUseScreenKeyboard())
     {
         ((MyCGUIEditBox*)m_element)->openScreenKeyboard();

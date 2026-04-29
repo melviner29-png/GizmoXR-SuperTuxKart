@@ -21,7 +21,8 @@
 #include "online/request_manager.hpp"
 #include "online/http_request.hpp"
 
-#if defined(__SWITCH__) || defined(MOBILE_STK) || defined(SERVER_ONLY)
+#if defined(__SWITCH__) || defined(MOBILE_STK) || defined(SERVER_ONLY) || defined(UWP_BUILD)
+// Discord named pipes are desktop plumbing. Xbox leaves this quiet.
 #define DISABLE_RPC
 #endif
 

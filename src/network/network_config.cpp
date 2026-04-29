@@ -493,7 +493,7 @@ end:
 void NetworkConfig::fillStunList(std::vector<std::pair<std::string, int> >* l,
                                  const std::string& dns)
 {
-#if defined(WIN32)
+#if defined(WIN32) && !defined(UWP_BUILD)
     PDNS_RECORD dns_record = NULL;
     DnsQuery(StringUtils::utf8ToWide(dns).c_str(), DNS_TYPE_SRV,
         DNS_QUERY_STANDARD, NULL, &dns_record, NULL);
@@ -511,6 +511,10 @@ void NetworkConfig::fillStunList(std::vector<std::pair<std::string, int> >* l,
         }
         DnsRecordListFree(dns_record, DnsFreeRecordListDeep);
     }
+
+#elif defined(UWP_BUILD)
+    // Desktop DNS helper, not UWP. The normal STUN list is good enough here.
+    (void)dns;
 
 #elif defined(ANDROID)
     JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();

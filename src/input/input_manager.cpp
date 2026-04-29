@@ -98,6 +98,18 @@ using GUIEngine::EVENT_BLOCK;
 
 #define INPUT_MODE_DEBUG 0
 
+#if defined(UWP_BUILD) && !defined(SERVER_ONLY)
+static bool stkUwpSkipRawXboxJoystick(int device_id)
+{
+    if (SDL_IsGameController(device_id))
+        return false;
+
+    const char* name = SDL_JoystickNameForIndex(device_id);
+    // SDL shows the Xbox pad twice here. Keep the mapped pad, ditch the raw stub.
+    return name && std::string(name) == "Xbox One Game Controller";
+}
+#endif
+
 //-----------------------------------------------------------------------------
 /** Initialise input
  */
@@ -142,6 +154,10 @@ void InputManager::addJoystick()
     {
         try
         {
+#ifdef UWP_BUILD
+            if (stkUwpSkipRawXboxJoystick(i))
+                continue;
+#endif
             SDL_Joystick* joystick = SDL_JoystickOpen(i);
             if (!joystick)
                 continue;
@@ -179,6 +195,10 @@ void InputManager::handleJoystick(SDL_Event& event)
         {
         case SDL_JOYDEVICEADDED:
         {
+#ifdef UWP_BUILD
+            if (stkUwpSkipRawXboxJoystick(event.jdevice.which))
+                break;
+#endif
             std::unique_ptr<SDLController> c(
                 new SDLController(event.jdevice.which));
             SDL_JoystickID id = c->getInstanceID();

@@ -198,12 +198,28 @@ EventPropagation BaseUserScreen::filterActions(PlayerAction action,
         (!ScreenKeyboard::shouldUseScreenKeyboard() ||
         GUIEngine::ScreenKeyboard::hasSystemScreenKeyboard()))
     {
+#if defined(UWP_BUILD)
+        // A opens the keyboard here. Submitting an empty password is not helpful.
+        if (m_username_tb != NULL &&
+            m_username_tb->isFocusedForPlayer(PLAYER_ID_GAME_MASTER))
+        {
+            m_username_tb->onActivationInput(playerId);
+            return EVENT_BLOCK;
+        }
+        if (m_password_tb != NULL &&
+            m_password_tb->isFocusedForPlayer(PLAYER_ID_GAME_MASTER))
+        {
+            m_password_tb->onActivationInput(playerId);
+            return EVENT_BLOCK;
+        }
+#else
         if ((m_username_tb != NULL && m_username_tb->isFocusedForPlayer(PLAYER_ID_GAME_MASTER))
             || (m_password_tb != NULL && m_password_tb->isFocusedForPlayer(PLAYER_ID_GAME_MASTER)))
         {
             login();
             return EVENT_BLOCK;
         }
+#endif
     }
 
     return EVENT_LET;

@@ -661,7 +661,7 @@ bool ConnectToServer::detectPort()
         }
         return 0;
     };
-#if defined(WIN32)
+#if defined(WIN32) && !defined(UWP_BUILD)
     PDNS_RECORD dns_record = NULL;
     DnsQuery(m_server->getName().c_str(), DNS_TYPE_TEXT,
         DNS_QUERY_STANDARD, NULL, &dns_record, NULL);
@@ -685,6 +685,8 @@ bool ConnectToServer::detectPort()
         }
         DnsRecordListFree(dns_record, DnsFreeRecordListDeep);
     }
+#elif defined(UWP_BUILD)
+    // TXT lookup is desktop Win32 code. Xbox sticks with the port already in hand.
 #elif defined(ANDROID)
     std::vector<std::string> txt_records = get_txt_record(m_server->getName());
     for (auto& txt_record : txt_records)

@@ -443,6 +443,31 @@ void IrrDriver::initDevice()
         video::IVideoModeList* modes = m_device->getVideoModeList();
         const core::dimension2d<u32> ssize = modes->getDesktopResolution();
 
+#if defined(UWP_BUILD)
+        SDL_DisplayMode display_mode;
+        if (SDL_GetCurrentDisplayMode(0, &display_mode) == 0 &&
+            display_mode.w > 0 && display_mode.h > 0)
+        {
+            // Xbox is always a TV surface. Start at whatever mode the shell gave us.
+            UserConfigParams::m_fullscreen = true;
+            UserConfigParams::m_real_width = display_mode.w;
+            UserConfigParams::m_real_height = display_mode.h;
+            UserConfigParams::m_prev_fullscreen = true;
+            UserConfigParams::m_prev_real_width = display_mode.w;
+            UserConfigParams::m_prev_real_height = display_mode.h;
+        }
+        else
+        {
+            // If SDL has not reported the TV yet, 1080p is the least surprising first frame.
+            UserConfigParams::m_fullscreen = true;
+            UserConfigParams::m_real_width = 1920;
+            UserConfigParams::m_real_height = 1080;
+            UserConfigParams::m_prev_fullscreen = true;
+            UserConfigParams::m_prev_real_width = 1920;
+            UserConfigParams::m_prev_real_height = 1080;
+        }
+#endif
+
         if (ssize.Width < 1 || ssize.Height < 1)
         {
             Log::warn("irr_driver", "Unknown desktop resolution.");

@@ -386,6 +386,42 @@ enum MultitouchControls
 #define PARAM_DEFAULT(X)
 #endif
 
+#ifdef UWP_BUILD
+#define STK_UWP_DEFAULT_TEXTURE_COMPRESSION false
+#define STK_UWP_DEFAULT_HD_TEXTURES 3
+#define STK_UWP_DEFAULT_GLOW true
+#define STK_UWP_DEFAULT_BLOOM true
+#define STK_UWP_DEFAULT_LIGHT_SHAFT true
+#define STK_UWP_DEFAULT_DOF true
+#define STK_UWP_DEFAULT_SSR true
+#define STK_UWP_DEFAULT_HQ_MIPMAP true
+#define STK_UWP_DEFAULT_GEOMETRY_LEVEL 3
+#define STK_UWP_DEFAULT_ANISOTROPIC 16
+#define STK_UWP_DEFAULT_MOTIONBLUR true
+#define STK_UWP_DEFAULT_MLAA true
+#define STK_UWP_DEFAULT_SSAO true
+#define STK_UWP_DEFAULT_LIGHT_SCATTER true
+#define STK_UWP_DEFAULT_SHADOWS_RESOLUTION 1024
+#define STK_UWP_DEFAULT_DEGRADED_IBL false
+#else
+#define STK_UWP_DEFAULT_TEXTURE_COMPRESSION true
+#define STK_UWP_DEFAULT_HD_TEXTURES 1
+#define STK_UWP_DEFAULT_GLOW false
+#define STK_UWP_DEFAULT_BLOOM false
+#define STK_UWP_DEFAULT_LIGHT_SHAFT false
+#define STK_UWP_DEFAULT_DOF false
+#define STK_UWP_DEFAULT_SSR false
+#define STK_UWP_DEFAULT_HQ_MIPMAP false
+#define STK_UWP_DEFAULT_GEOMETRY_LEVEL 2
+#define STK_UWP_DEFAULT_ANISOTROPIC 4
+#define STK_UWP_DEFAULT_MOTIONBLUR false
+#define STK_UWP_DEFAULT_MLAA false
+#define STK_UWP_DEFAULT_SSAO false
+#define STK_UWP_DEFAULT_LIGHT_SCATTER false
+#define STK_UWP_DEFAULT_SHADOWS_RESOLUTION 0
+#define STK_UWP_DEFAULT_DEGRADED_IBL true
+#endif
+
 // ============================================================================
 /** \brief Contains all parameters that are stored in the user's config file
  *  \ingroup config
@@ -668,30 +704,31 @@ namespace UserConfigParams
             &m_video_group, "When playing a non-square amount of players (e.g. 2),"
             " should it split horizontally (top/bottom)"));
     PARAM_PREFIX BoolUserConfigParam        m_texture_compression
-        PARAM_DEFAULT(BoolUserConfigParam(true, "enable_texture_compression",
+        // Off by default on Xbox. Mesa's compressed cubemap path makes the sky band.
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_TEXTURE_COMPRESSION, "enable_texture_compression",
         &m_video_group, "Enable Texture Compression"));
     /** This is a bit flag: bit 0: enabled (1) or disabled(0).
      *  Bit 1: setting done by default(0), or by user choice (2). This allows
      *  to e.g. disable h.d. textures on hd3000 as default, but still allow the
      *  user to enable it. */
     PARAM_PREFIX IntUserConfigParam        m_high_definition_textures
-        PARAM_DEFAULT(IntUserConfigParam(1, "enable_high_definition_textures",
+        PARAM_DEFAULT(IntUserConfigParam(STK_UWP_DEFAULT_HD_TEXTURES, "enable_high_definition_textures",
         &m_video_group, "Enable high definition textures. Bit flag: "
                         "bit 0 = enabled/disabled; bit 1 = set by user/set as default"));
     PARAM_PREFIX BoolUserConfigParam        m_glow
-        PARAM_DEFAULT(BoolUserConfigParam(false, "enable_glow",
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_GLOW, "enable_glow",
         &m_video_group, "Enable Glow"));
     PARAM_PREFIX BoolUserConfigParam        m_bloom
-        PARAM_DEFAULT(BoolUserConfigParam(false, "enable_bloom",
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_BLOOM, "enable_bloom",
         &m_video_group, "Enable Bloom"));
     PARAM_PREFIX BoolUserConfigParam        m_light_shaft
-        PARAM_DEFAULT(BoolUserConfigParam(false, "enable_light_shaft",
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_LIGHT_SHAFT, "enable_light_shaft",
         &m_video_group, "Enable Light Shafts"));
     PARAM_PREFIX BoolUserConfigParam        m_dynamic_lights
         PARAM_DEFAULT(BoolUserConfigParam(true, "enable_dynamic_lights",
         &m_video_group, "Enable Dynamic Lights"));
     PARAM_PREFIX BoolUserConfigParam        m_dof
-        PARAM_DEFAULT(BoolUserConfigParam(false, "enable_dof",
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_DOF, "enable_dof",
         &m_video_group, "Enable Depth of Field"));
     PARAM_PREFIX BoolUserConfigParam        m_old_driver_popup
         PARAM_DEFAULT(BoolUserConfigParam(true, "old_driver_popup",
@@ -705,10 +742,10 @@ namespace UserConfigParams
         &m_video_group, "Max texture size when high definition textures are "
                         "disabled"));
     PARAM_PREFIX BoolUserConfigParam        m_ssr
-        PARAM_DEFAULT(BoolUserConfigParam(false, "ssr",
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_SSR, "ssr",
         &m_video_group, "Enable screen space reflection"));
     PARAM_PREFIX BoolUserConfigParam        m_hq_mipmap
-        PARAM_DEFAULT(BoolUserConfigParam(false, "hq_mipmap",
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_HQ_MIPMAP, "hq_mipmap",
         &m_video_group, "Generate mipmap for textures using "
                         "high quality method with SSE"));
     PARAM_PREFIX FloatUserConfigParam         m_font_size
@@ -975,13 +1012,13 @@ namespace UserConfigParams
                 "Whether to display animated characters") );
 
     PARAM_PREFIX IntUserConfigParam        m_geometry_level
-            PARAM_DEFAULT(  IntUserConfigParam(2,
+            PARAM_DEFAULT(  IntUserConfigParam(STK_UWP_DEFAULT_GEOMETRY_LEVEL,
                             "geometry-level", &m_graphics_quality,
                 "Geometry quality 0=lowest level, no details; "
                 "5=everything is displayed") );
 
     PARAM_PREFIX IntUserConfigParam         m_anisotropic
-            PARAM_DEFAULT( IntUserConfigParam(4, "anisotropic",
+            PARAM_DEFAULT( IntUserConfigParam(STK_UWP_DEFAULT_ANISOTROPIC, "anisotropic",
                            &m_graphics_quality,
                            "Quality of anisotropic filtering (usual values include 2-4-8-16; 0 to disable)") );
 
@@ -990,23 +1027,23 @@ namespace UserConfigParams
                            &m_graphics_quality,
                            "Swap interval for vsync: 0 = disabled, 1 = full") );
     PARAM_PREFIX BoolUserConfigParam         m_motionblur
-            PARAM_DEFAULT( BoolUserConfigParam(false,
+            PARAM_DEFAULT( BoolUserConfigParam(STK_UWP_DEFAULT_MOTIONBLUR,
                            "motionblur_enabled", &m_graphics_quality,
                            "Whether motion blur should be enabled") );
     PARAM_PREFIX BoolUserConfigParam         m_mlaa
-            PARAM_DEFAULT( BoolUserConfigParam(false,
+            PARAM_DEFAULT( BoolUserConfigParam(STK_UWP_DEFAULT_MLAA,
                            "mlaa", &m_graphics_quality,
                            "Whether MLAA anti-aliasing should be enabled") );
     PARAM_PREFIX BoolUserConfigParam          m_ssao
-            PARAM_DEFAULT(BoolUserConfigParam(false,
+            PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_SSAO,
                            "ssao", &m_graphics_quality,
                            "Enable Screen Space Ambient Occlusion") );
     PARAM_PREFIX BoolUserConfigParam         m_light_scatter
-            PARAM_DEFAULT(BoolUserConfigParam(false,
+            PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_LIGHT_SCATTER,
                            "light_scatter", &m_graphics_quality,
                            "Enable light scattering shaders") );
     PARAM_PREFIX IntUserConfigParam          m_shadows_resolution
-            PARAM_DEFAULT( IntUserConfigParam(0,
+            PARAM_DEFAULT( IntUserConfigParam(STK_UWP_DEFAULT_SHADOWS_RESOLUTION,
                            "shadows_resolution", &m_graphics_quality,
                            "Shadow resolution (0 = disabled") );
     PARAM_PREFIX BoolUserConfigParam          m_pcss
@@ -1014,7 +1051,7 @@ namespace UserConfigParams
                            "pcss", &m_graphics_quality,
                            "Enable Percentage Closer Soft Shadows") );
     PARAM_PREFIX BoolUserConfigParam          m_degraded_IBL
-        PARAM_DEFAULT(BoolUserConfigParam(true,
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_DEGRADED_IBL,
         "Degraded_IBL", &m_graphics_quality,
         "Disable specular IBL"));
 

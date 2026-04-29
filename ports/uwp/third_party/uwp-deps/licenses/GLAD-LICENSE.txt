@@ -1,0 +1,7 @@
+GLAD compatibility source
+
+The generated GLAD files in this port carry:
+
+SPDX-License-Identifier: (WTFPL OR CC0-1.0) AND Apache-2.0
+
+They are used only as OpenGL loader glue for the UWP build.

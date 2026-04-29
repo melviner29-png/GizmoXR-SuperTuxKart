@@ -77,6 +77,10 @@ namespace irr {
 #  endif
 #endif
 
+#if defined(UWP_BUILD)
+#include <winrt/Windows.Storage.h>
+#endif
+
 
 std::vector<std::string> FileManager::m_root_dirs;
 std::string              FileManager::m_stdout_filename = "stdout.log";
@@ -174,6 +178,29 @@ FileManager::FileManager()
     {
         exe_path = StringUtils::getPath(CommandLine::getExecName());
     }
+#if defined(UWP_BUILD)
+    // SDL WinRT can give us a useless argv[0]. Windows still knows where the
+    // exe lives, so packaged data stays anchored beside it.
+    if (exe_path.empty())
+    {
+        wchar_t module_path_w[32768] = {};
+        const DWORD module_path_len =
+            GetModuleFileNameW(NULL, module_path_w,
+                               (DWORD)(sizeof(module_path_w) / sizeof(module_path_w[0])));
+        if (module_path_len > 0 && module_path_len < sizeof(module_path_w) / sizeof(module_path_w[0]))
+        {
+            const int utf8_len =
+                WideCharToMultiByte(CP_UTF8, 0, module_path_w, -1, NULL, 0, NULL, NULL);
+            if (utf8_len > 1)
+            {
+                std::string module_path((size_t)utf8_len - 1, '\0');
+                WideCharToMultiByte(CP_UTF8, 0, module_path_w, -1,
+                                    &module_path[0], utf8_len, NULL, NULL);
+                exe_path = StringUtils::getPath(module_path);
+            }
+        }
+    }
+#endif
     if(exe_path.size()==0 || exe_path[exe_path.size()-1]!='/')
         exe_path += "/";
     if ( getenv ( "SUPERTUXKART_DATADIR" ) != NULL )
@@ -1003,7 +1030,31 @@ void FileManager::checkAndCreateConfigDir()
     else
     {
 
-#if defined(WIN32)
+#if defined(UWP_BUILD)
+
+        // LocalState is the writable STK root on Xbox. Config, addons,
+        // screenshots, and generated files all live in the app sandbox.
+        try
+        {
+            const auto local_folder =
+                winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+            m_user_config_dir = StringUtils::wideToUtf8(local_folder.Path().c_str());
+            if (!checkAndCreateDirectory(m_user_config_dir))
+            {
+                Log::error("[FileManager]", "Can't create UWP LocalState dir '%s"
+                            ", falling back to '.'.", m_user_config_dir.c_str());
+                m_user_config_dir = ".";
+            }
+        }
+        catch (const winrt::hresult_error& e)
+        {
+            Log::error("[FileManager]", "Can't resolve UWP LocalState dir: %s"
+                       ", falling back to '.'.",
+                       StringUtils::wideToUtf8(e.message().c_str()).c_str());
+            m_user_config_dir = ".";
+        }
+
+#elif defined(WIN32)
 
         // Try to use the APPDATA directory to store config files and highscore
         // lists. If not defined, used the current directory.

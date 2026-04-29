@@ -29,6 +29,30 @@
 
 #include <SDL_vulkan.h>
 
+#if defined(UWP_BUILD)
+#include <atomic>
+
+namespace
+{
+std::atomic<bool> g_uwp_visible(true);
+std::atomic<bool> g_uwp_focused(true);
+std::atomic<bool> g_uwp_suspended(false);
+
+void stkUwpSetLifecycle(bool visible, bool focused, bool suspended)
+{
+	g_uwp_visible.store(visible);
+	g_uwp_focused.store(focused);
+	g_uwp_suspended.store(suspended);
+}
+}
+
+extern "C" bool stk_uwp_can_render()
+{
+	return g_uwp_visible.load() && g_uwp_focused.load() &&
+		!g_uwp_suspended.load();
+}
+#endif
+
 extern bool GLContextDebugBit;
 
 namespace irr
@@ -925,6 +949,12 @@ bool CIrrDeviceSDL::run()
 		case SDL_KEYDOWN:
 		case SDL_KEYUP:
 			{
+#if defined(UWP_BUILD)
+				if (SDL_event.key.keysym.scancode == SDL_SCANCODE_AC_BACK)
+				{
+					break;
+				}
+#endif
 				SKeyMap mp;
 				mp.SDLKey = SDL_event.key.keysym.sym;
 				s32 idx = KeyMap.binary_search(mp);
@@ -957,6 +987,22 @@ bool CIrrDeviceSDL::run()
 			Close = true;
 			break;
 
+#if defined(UWP_BUILD)
+		case SDL_APP_WILLENTERBACKGROUND:
+		case SDL_APP_DIDENTERBACKGROUND:
+			stkUwpSetLifecycle(false, false, true);
+			break;
+
+		case SDL_APP_WILLENTERFOREGROUND:
+			stkUwpSetLifecycle(false, false, false);
+			break;
+
+		case SDL_APP_DIDENTERFOREGROUND:
+			stkUwpSetLifecycle(true, true, false);
+			reset_network_body();
+			break;
+#endif
+
 		case SDL_WINDOWEVENT:
 			{
 				if (SDL_event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
@@ -966,14 +1012,25 @@ bool CIrrDeviceSDL::run()
 				else if (SDL_event.window.event == SDL_WINDOWEVENT_MINIMIZED)
 				{
 					WindowMinimized = true;
+#if defined(UWP_BUILD)
+					stkUwpSetLifecycle(false, g_uwp_focused.load(),
+						g_uwp_suspended.load());
+#endif
 				}
 				else if (SDL_event.window.event == SDL_WINDOWEVENT_MAXIMIZED)
 				{
 					WindowMinimized = false;
+#if defined(UWP_BUILD)
+					stkUwpSetLifecycle(true, g_uwp_focused.load(), false);
+#endif
 				}
 				else if (SDL_event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
 				{
 					WindowHasFocus = true;
+#if defined(UWP_BUILD)
+					stkUwpSetLifecycle(g_uwp_visible.load(), true,
+						false);
+#endif
 					reset_network_body();
 #ifdef ANDROID
 					if (VideoDriver)
@@ -983,6 +1040,26 @@ bool CIrrDeviceSDL::run()
 				else if (SDL_event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
 				{
 					WindowHasFocus = false;
+#if defined(UWP_BUILD)
+					stkUwpSetLifecycle(g_uwp_visible.load(), false,
+						g_uwp_suspended.load());
+#endif
+				}
+				else if (SDL_event.window.event == SDL_WINDOWEVENT_SHOWN ||
+					SDL_event.window.event == SDL_WINDOWEVENT_RESTORED)
+				{
+#if defined(UWP_BUILD)
+					WindowMinimized = false;
+					stkUwpSetLifecycle(true, g_uwp_focused.load(),
+						false);
+#endif
+				}
+				else if (SDL_event.window.event == SDL_WINDOWEVENT_HIDDEN)
+				{
+#if defined(UWP_BUILD)
+					stkUwpSetLifecycle(false, g_uwp_focused.load(),
+						g_uwp_suspended.load());
+#endif
 				}
 				else if (SDL_event.window.event == SDL_WINDOWEVENT_MOVED)
 				{

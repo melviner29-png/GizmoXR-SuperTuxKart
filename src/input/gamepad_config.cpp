@@ -490,6 +490,49 @@ void GamepadConfig::initSDLMapping()
     }
     if (!has_direction)
         return;
+#ifdef UWP_BUILD
+    // Xbox defaults here. The generic fallback can turn B into pause when
+    // SDL exposes the pad in a strange way.
+    auto has_action = [&](int action) -> bool
+    {
+        return actions_map.find(action) != actions_map.end();
+    };
+    if (!has_action(SDL_CONTROLLER_AXIS_LEFTX_RIGHT) ||
+        !has_action(SDL_CONTROLLER_AXIS_LEFTX_LEFT) ||
+        !has_action(SDL_CONTROLLER_AXIS_TRIGGERLEFT_UP) ||
+        !has_action(SDL_CONTROLLER_AXIS_TRIGGERRIGHT_UP) ||
+        !has_action(SDL_CONTROLLER_BUTTON_A) ||
+        !has_action(SDL_CONTROLLER_BUTTON_B) ||
+        !has_action(SDL_CONTROLLER_BUTTON_BACK) ||
+        !has_action(SDL_CONTROLLER_BUTTON_START) ||
+        !has_action(SDL_CONTROLLER_BUTTON_LEFTSHOULDER) ||
+        !has_action(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) ||
+        !has_action(SDL_CONTROLLER_BUTTON_DPAD_UP) ||
+        !has_action(SDL_CONTROLLER_BUTTON_DPAD_DOWN) ||
+        !has_action(SDL_CONTROLLER_BUTTON_DPAD_LEFT) ||
+        !has_action(SDL_CONTROLLER_BUTTON_DPAD_RIGHT))
+    {
+        return;
+    }
+
+    setBindingFromTuple(PA_STEER_LEFT, actions_map.at(SDL_CONTROLLER_AXIS_LEFTX_LEFT));
+    setBindingFromTuple(PA_STEER_RIGHT, actions_map.at(SDL_CONTROLLER_AXIS_LEFTX_RIGHT));
+    setBindingFromTuple(PA_ACCEL, actions_map.at(SDL_CONTROLLER_AXIS_TRIGGERRIGHT_UP));
+    setBindingFromTuple(PA_BRAKE, actions_map.at(SDL_CONTROLLER_AXIS_TRIGGERLEFT_UP));
+    setBindingFromTuple(PA_FIRE, actions_map.at(SDL_CONTROLLER_BUTTON_A));
+    setBindingFromTuple(PA_LOOK_BACK, actions_map.at(SDL_CONTROLLER_BUTTON_B));
+    setBindingFromTuple(PA_RESCUE, actions_map.at(SDL_CONTROLLER_BUTTON_BACK));
+    setBindingFromTuple(PA_NITRO, actions_map.at(SDL_CONTROLLER_BUTTON_LEFTSHOULDER));
+    setBindingFromTuple(PA_DRIFT, actions_map.at(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER));
+    setBindingFromTuple(PA_PAUSE_RACE, actions_map.at(SDL_CONTROLLER_BUTTON_START));
+    setBindingFromTuple(PA_MENU_UP, actions_map.at(SDL_CONTROLLER_BUTTON_DPAD_UP));
+    setBindingFromTuple(PA_MENU_DOWN, actions_map.at(SDL_CONTROLLER_BUTTON_DPAD_DOWN));
+    setBindingFromTuple(PA_MENU_LEFT, actions_map.at(SDL_CONTROLLER_BUTTON_DPAD_LEFT));
+    setBindingFromTuple(PA_MENU_RIGHT, actions_map.at(SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+    setBindingFromTuple(PA_MENU_SELECT, actions_map.at(SDL_CONTROLLER_BUTTON_A));
+    setBindingFromTuple(PA_MENU_CANCEL, actions_map.at(SDL_CONTROLLER_BUTTON_B));
+    return;
+#endif
     if (use_axes_direction)
     {
         setBindingFromTuple(PA_STEER_LEFT, actions_map.at(SDL_CONTROLLER_AXIS_LEFTX_LEFT));

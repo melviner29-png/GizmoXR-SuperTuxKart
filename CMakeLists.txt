@@ -874,7 +874,7 @@ if(USE_WIIUSE)
 
 endif()
 
-if(MSVC OR MINGW)
+if((MSVC OR MINGW) AND NOT UWP_BUILD)
   target_link_libraries(supertuxkart iphlpapi.lib)
   add_custom_command(TARGET supertuxkart POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -883,7 +883,9 @@ if(MSVC OR MINGW)
   add_custom_target(stkshaders SOURCES ${STK_SHADERS})
 endif()
 
-if(MSVC)
+# Xbox gets its app metadata from Package.appxmanifest.
+# The desktop DPI manifest only gets in the way.
+if(MSVC AND NOT UWP_BUILD)
   SET(CMAKE_SHARED_LINKER_FLAGS /MANIFEST:NO)
   add_custom_command(
     TARGET supertuxkart POST_BUILD COMMAND "mt.exe" 

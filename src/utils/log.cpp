@@ -281,7 +281,7 @@ void Log::writeLine(const char *line, int level)
 
     if (m_file_stdout) fprintf(m_file_stdout, "%s", line);
 
-#ifdef WIN32
+#if defined(WIN32) && !defined(UWP_BUILD)
     if (level >= LL_FATAL)
     {
         MessageBoxA(NULL, line, "SuperTuxKart - Fatal error", MB_OK);

@@ -83,9 +83,13 @@ extern "C" {
 }
 #endif
 
+#if defined(UWP_BUILD)
+extern "C" bool stk_uwp_can_render();
+#endif
+
 MainLoop* main_loop = 0;
 
-#ifdef WIN32
+#if defined(WIN32) && !defined(UWP_BUILD)
 LRESULT CALLBACK separateProcessProc(_In_ HWND hwnd, _In_ UINT uMsg,
                                      _In_ WPARAM wParam, _In_ LPARAM lParam)
 {
@@ -109,7 +113,7 @@ MainLoop::MainLoop(unsigned parent_pid, bool download_assets)
     m_allow_large_dt  = false;
     m_frame_before_loading_world = false;
     m_download_assets = download_assets;
-#ifdef WIN32
+#if defined(WIN32) && !defined(UWP_BUILD)
     if (parent_pid != 0)
     {
         core::stringw class_name = L"separate_process";
@@ -125,6 +129,10 @@ MainLoop::MainLoop(unsigned parent_pid, bool download_assets)
                 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
         }
     }
+#elif defined(UWP_BUILD)
+    // No hidden desktop message windows in the Xbox sandbox.
+    // Parent tracking has nothing useful to watch here.
+    (void)parent_pid;
 #endif
 }  // MainLoop
 
@@ -404,7 +412,7 @@ void MainLoop::run()
     // happens in fixed timesteps
     double left_over_time = 0;
 
-#ifdef WIN32
+#if defined(WIN32) && !defined(UWP_BUILD)
     HANDLE parent = 0;
     if (m_parent_pid != 0)
     {
@@ -427,7 +435,7 @@ void MainLoop::run()
           Log::info("MainLoop", "Aborting main loop because Switch told us to!");
       }
 #endif
-#ifdef WIN32
+#if defined(WIN32) && !defined(UWP_BUILD)
         if (parent != 0 && parent != INVALID_HANDLE_VALUE)
         {
             MSG msg;
@@ -446,7 +454,7 @@ void MainLoop::run()
                 m_request_abort = true;
             }
         }
-#elif !defined( __SWITCH__ )
+#elif !defined(WIN32) && !defined( __SWITCH__ )
         // POSIX equivalent
         if (m_parent_pid != 0 && getppid() != (int)m_parent_pid)
         {
@@ -564,6 +572,25 @@ void MainLoop::run()
             float frame_duration = num_steps * dt;
             if (!GUIEngine::isNoGraphics())
             {
+#if defined(UWP_BUILD)
+                // Pump lifecycle events before rendering. When the Xbox guide
+                // steals focus, Mesa needs to sit still until the surface comes back.
+                bool abort = !irr_driver->getDevice()->run();
+                if (abort)
+                {
+                    m_request_abort = true;
+                }
+                if (!stk_uwp_can_render())
+                {
+                    m_curr_time = std::chrono::steady_clock::now();
+                    m_prev_time = m_curr_time;
+                    left_over_time = 0.0;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    PROFILER_POP_CPU_MARKER();
+                    PROFILER_SYNC_FRAME();
+                    continue;
+                }
+#endif
                 PROFILER_PUSH_CPU_MARKER("Update race", 0, 255, 255);
                 if (World::getWorld())
                     World::getWorld()->updateGraphics(frame_duration);
@@ -684,7 +711,11 @@ void MainLoop::run()
             if (!GUIEngine::isNoGraphics())
             {
                 // User aborted (e.g. closed window)
+#if defined(UWP_BUILD)
+                bool abort = false;
+#else
                 bool abort = !irr_driver->getDevice()->run();
+#endif
 
                 if (m_frame_before_loading_world)
                 {
@@ -739,7 +770,7 @@ void MainLoop::run()
         PROFILER_SYNC_FRAME();
     }  // while !m_abort
 
-#ifdef WIN32
+#if defined(WIN32) && !defined(UWP_BUILD)
     if (parent != 0 && parent != INVALID_HANDLE_VALUE)
         CloseHandle(parent);
 #endif

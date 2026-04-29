@@ -59,6 +59,10 @@ std::string FileUtils::Private::getShortPath(const std::string& u8_path)
 // ----------------------------------------------------------------------------
 std::string FileUtils::Private::getShortPathW(const irr::core::stringw& w_path)
 {
+#ifdef UWP_BUILD
+    // No 8.3 short path trickery in UWP. Keep the Unicode path untouched.
+    return StringUtils::wideToUtf8(w_path);
+#else
     size_t length = GetShortPathNameW(w_path.c_str(), NULL, 0);
     if (length == 0)
     {
@@ -87,6 +91,7 @@ std::string FileUtils::Private::getShortPathW(const irr::core::stringw& w_path)
     // length written included a null terminator
     result.resize(length - 1);
     return result;
+#endif
 }   // getShortPathW
 
 // ----------------------------------------------------------------------------
