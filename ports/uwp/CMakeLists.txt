@@ -247,8 +247,8 @@ message(STATUS "UWP wrapper files are attached to the real SuperTuxKart target."
 
 # GX94: use the import libraries paired with the packaged mbedTLS DLLs.
 target_link_libraries(supertuxkart
-    "${STK_REPO_ROOT}/dependencies-win-x86_64/lib/libmbedtls.lib"
-    "${STK_REPO_ROOT}/dependencies-win-x86_64/lib/libmbedx509.lib")
+    "${STK_WINDOWS_DEPS_ROOT}/lib/libmbedtls.lib"
+    "${STK_WINDOWS_DEPS_ROOT}/lib/libmbedx509.lib")
 
 target_sources(supertuxkart PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/uwp/gizmoxr_stream.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/uwp/gizmoxr_stream.cpp" TARGET_DIRECTORY supertuxkart PROPERTIES COMPILE_OPTIONS "/ZW")
