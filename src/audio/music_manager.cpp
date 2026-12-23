@@ -17,6 +17,10 @@
 //  along with this program; if not, write to the Free Software
 //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
+#if defined(UWP_BUILD) && defined(ENABLE_SOUND)
+#include <winsock2.h>
+#pragma comment(lib,"ws2_32.lib")
+#endif
 #include "audio/music_manager.hpp"
 
 #include <assert.h>
@@ -34,6 +38,167 @@
 #include "io/file_manager.hpp"
 #include "utils/stk_process.hpp"
 #include "utils/string_utils.hpp"
+
+#if defined(UWP_BUILD) && defined(ENABLE_SOUND)
+// GX89: render the game once. Only the audio worker uses the TV context.
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <mutex>
+#include <cstdint>
+#include <cstring>
+#include <cstdio>
+#include <cwchar>
+extern "C" void GizmoXRDiagnosticLog(const char*);
+namespace GX89 {
+using Render=void(ALC_APIENTRY *)(ALCdevice*,ALCvoid*,ALCsizei);
+using Local=ALCboolean(ALC_APIENTRY *)(ALCcontext*);
+using Open=ALCdevice*(ALC_APIENTRY *)(const ALCchar*);
+using Supported=ALCboolean(ALC_APIENTRY *)(ALCdevice*,ALCsizei,ALCenum,ALCenum);
+struct Target { unsigned char ip[4]{}, id[16]{}; bool active=false; };
+static Target target;
+static std::mutex guard;
+static const int frames=240, buffers=8;
+struct Sender {
+#ifdef _WIN32
+    SOCKET fd=INVALID_SOCKET;
+    bool winsock=false;
+    Sender(){
+        WSADATA data{};
+        winsock=WSAStartup(MAKEWORD(2,2),&data)==0;
+        if(!winsock)return;
+        fd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+        u_long yes=1;
+        if(fd!=INVALID_SOCKET && ioctlsocket(fd,FIONBIO,&yes)){
+            closesocket(fd); fd=INVALID_SOCKET;
+        }
+    }
+    ~Sender(){if(fd!=INVALID_SOCKET)closesocket(fd);if(winsock)WSACleanup();}
+#else
+    int fd=socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK,0);
+    ~Sender(){if(fd>=0)close(fd);}
+#endif
+    uint32_t seq=0;
+    unsigned errors=0;
+    void sendBlock(const int16_t* pcm){
+        Target t;
+        {std::lock_guard<std::mutex> lock(guard); t=target;}
+        if(!t.active)return;
+        sockaddr_in dest{};
+        dest.sin_family=AF_INET;dest.sin_port=htons(9003);
+        std::memcpy(&dest.sin_addr,t.ip,4);
+        // Fixed 984 bytes, LE on x64 and arm64. Session tag is not a secret.
+        char packet[984];
+        std::memcpy(packet,"GX89",4);
+        std::memcpy(packet+4,t.id,16);
+        std::memcpy(packet+20,&seq,4);
+        std::memcpy(packet+24,pcm,960);
+        if(sendto(fd,packet,sizeof(packet),0,reinterpret_cast<sockaddr*>(&dest),sizeof(dest))!=984)++errors;
+        if(++seq==1 || seq%6000==0){
+            char line[112]; sprintf_s(line,sizeof(line),"GX89 UDP blocks=%u errors=%u",unsigned(seq),errors);
+            GizmoXRDiagnosticLog(line);
+        }
+    }
+};
+struct Mix {
+    ALCdevice *loop=nullptr;
+    ALCcontext *game=nullptr, *tv=nullptr;
+    Local local=nullptr;
+    Render render=nullptr;
+    std::atomic<int> stage{0};
+    std::thread worker;
+    void pump(){
+        if(!local(tv)){stage=-1;return;}
+        ALuint source=0, ids[buffers]{};
+        alGenSources(1,&source);
+        alGenBuffers(buffers,ids);
+        int16_t samples[frames*2]{};
+        for(auto id:ids)alBufferData(id,AL_FORMAT_STEREO16,samples,sizeof(samples),48000);
+        alSourceQueueBuffers(source,buffers,ids);
+        alSourcePlay(source);
+        if(alGetError()!=AL_NO_ERROR){
+            local(nullptr);stage=-1;return;
+        }
+        Sender output;
+        int starting=0;
+        stage.compare_exchange_strong(starting,1);
+        using namespace std::chrono;
+        auto next=steady_clock::now();
+        int spare=0;
+        unsigned drops=0;
+        while(stage.load()==1){
+            render(loop,samples,frames);
+            ALint done=0;
+            alGetSourcei(source,AL_BUFFERS_PROCESSED,&done);
+            while(done-->0 && spare<buffers){
+                ALuint id=0;
+                alSourceUnqueueBuffers(source,1,&id);
+                if(!id)break;
+                ids[spare++]=id;
+            }
+            if(spare){
+                const ALuint id=ids[--spare];
+                alBufferData(id,AL_FORMAT_STEREO16,samples,sizeof(samples),48000);
+                alSourceQueueBuffers(source,1,&id);
+                ALint state=0;
+                alGetSourcei(source,AL_SOURCE_STATE,&state);
+                if(state!=AL_PLAYING)alSourcePlay(source);
+            }else if(++drops%200==0)GizmoXRDiagnosticLog("GX89 TV queue full");
+            output.sendBlock(samples);
+            next+=milliseconds(5);
+            auto now=steady_clock::now();
+            if(now-next>milliseconds(10))next=now;
+            std::this_thread::sleep_until(next);
+        }
+        alSourceStop(source); alDeleteSources(1,&source); alDeleteBuffers(buffers,ids);
+        local(nullptr);
+    }
+    bool start(ALCdevice* device,ALCcontext* context){
+        if(!alcIsExtensionPresent(nullptr,"ALC_SOFT_loopback") ||
+           !alcIsExtensionPresent(device,"ALC_EXT_thread_local_context"))return false;
+        auto open=reinterpret_cast<Open>(alcGetProcAddress(nullptr,"alcLoopbackOpenDeviceSOFT"));
+        auto supports=reinterpret_cast<Supported>(alcGetProcAddress(nullptr,"alcIsRenderFormatSupportedSOFT"));
+        render=reinterpret_cast<Render>(alcGetProcAddress(nullptr,"alcRenderSamplesSOFT"));
+        local=reinterpret_cast<Local>(alcGetProcAddress(device,"alcSetThreadContext"));
+        if(!open || !supports || !render || !local)return false;
+        // ALC_FORMAT_CHANNELS_SOFT, ALC_STEREO_SOFT, ALC_FORMAT_TYPE_SOFT, ALC_SHORT_SOFT
+        const ALCint attrs[]={ALC_FREQUENCY,48000,0x1990,0x1501,0x1991,0x1402,0};
+        loop=open(nullptr);
+        if(!loop || !supports(loop,48000,0x1501,0x1402))return false;
+        game=alcCreateContext(loop,attrs);
+        if(!game || !alcMakeContextCurrent(game))return false;
+        tv=context; stage=0;
+        try{worker=std::thread(&Mix::pump,this);}catch(...){return false;}
+        for(int i=0;i<2000 && stage.load()==0;++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return stage.load()==1;
+    }
+    void stop(){
+        if(worker.joinable()){stage=2;worker.join();}
+        if(game){
+            if(alcGetCurrentContext()==game)alcMakeContextCurrent(nullptr);
+            alcDestroyContext(game); game=nullptr;
+        }
+        if(loop){alcCloseDevice(loop);loop=nullptr;}
+        tv=nullptr;
+    }
+    ~Mix(){stop();}
+};
+static Mix mix;
+}
+extern "C" void GX89Peer(const wchar_t* host,const wchar_t* hello){
+    GX89::Target t;
+    unsigned part[4]{};
+    if(host && hello && std::wcslen(hello)==37 &&
+       std::swscanf(host,L"%u.%u.%u.%u",part,part+1,part+2,part+3)==4){
+        for(int i=0;i<4;++i)t.ip[i]=static_cast<unsigned char>(part[i]);
+        for(int i=0;i<16;++i)t.id[i]=static_cast<unsigned char>(hello[5+i]);
+        t.active=true;
+    }
+    std::lock_guard<std::mutex> lock(GX89::guard);
+    GX89::target=t;
+}
+#endif
 
 MusicManager* music_manager= NULL;
 
@@ -75,8 +240,20 @@ MusicManager::MusicManager()
                 }
                 else
                 {
+#ifdef UWP_BUILD
+                    if(GX89::mix.start(device,context)){
+                        m_initialized=true;
+                        GizmoXRDiagnosticLog("GX89 loopback ready 48000 stereo + TV");
+                    }else{
+                        GX89::mix.stop();
+                        m_initialized=alcMakeContextCurrent(context)==ALC_TRUE;
+                        GizmoXRDiagnosticLog("GX89 loopback unavailable, original TV path");
+                        if(!m_initialized){alcDestroyContext(context);alcCloseDevice(device);}
+                    }
+#else
                     alcMakeContextCurrent(context);
                     m_initialized = true;
+#endif
                 }
             }
 #if defined(__APPLE__) && !defined(NDEBUG)
@@ -103,6 +280,12 @@ MusicManager::~MusicManager()
     if(m_initialized)
     {
         ALCcontext* context = alcGetCurrentContext();
+#ifdef UWP_BUILD
+        if(GX89::mix.tv){
+            context=GX89::mix.tv;
+            GX89::mix.stop();
+        }
+#endif
         ALCdevice* device = alcGetContextsDevice( context );
 
         alcMakeContextCurrent( NULL );

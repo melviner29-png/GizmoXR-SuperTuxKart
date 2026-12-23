@@ -206,6 +206,8 @@ void ShadowMatrices::computeMatrixesAndCameras(scene::ICameraSceneNode *const ca
     irr_driver->genProjViewMatrix();
 
 
+    const core::matrix4 oldprojection = camnode->getProjectionMatrix();
+    const bool oldorthogonal = camnode->isOrthogonal();
     const float oldfar = camnode->getFarValue();
     const float oldnear = camnode->getNearValue();
 
@@ -295,6 +297,7 @@ void ShadowMatrices::computeMatrixesAndCameras(scene::ICameraSceneNode *const ca
         // reset normal camera
         camnode->setNearValue(oldnear);
         camnode->setFarValue(oldfar);
+        camnode->setProjectionMatrix(oldprojection, oldorthogonal);
         camnode->render();
 
         size_t size = m_sun_ortho_matrices.size();

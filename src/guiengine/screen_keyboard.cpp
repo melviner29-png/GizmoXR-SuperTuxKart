@@ -144,6 +144,10 @@ ScreenKeyboard::~ScreenKeyboard()
         input_manager->setMode(m_previous_mode);
 
     elementsWereDeleted();
+#ifdef UWP_BUILD
+    // GX91: typing sets this flag even while a keyboard button has focus.
+    GUIEngine::setWithinATextBox(false);
+#endif
 }   // ~ScreenKeyboard
 
 // ----------------------------------------------------------------------------

@@ -273,8 +273,14 @@ void Camera::setInitialTransform()
 /** Called once per time frame to move the camera to the right position.
  *  \param dt Time step.
  */
+#ifdef UWP_BUILD
+extern "C" void GX55ResetCameraTrackingId();
+#endif
 void Camera::update(float dt)
 {
+#ifdef UWP_BUILD
+    GX55ResetCameraTrackingId();
+#endif
     if (!m_kart)
     {
         if (RaceManager::get()->getNumLocalPlayers() < 2)

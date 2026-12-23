@@ -45,7 +45,6 @@ foreach(required_runtime_file IN ITEMS
 	"${STK_UWP_BIN_DIR}/opengl32.dll"
 	"${STK_UWP_BIN_DIR}/dxil.dll"
 	"${STK_UWP_BIN_DIR}/libgallium_wgl.dll"
-	"${STK_UWP_BIN_DIR}/libglapi.dll"
 	"${STK_UWP_BIN_DIR}/z-1.dll"
 )
 	if(NOT EXISTS "${required_runtime_file}")
@@ -167,7 +166,6 @@ foreach(runtime_file IN ITEMS
 	"${STK_UWP_BIN_DIR}/opengl32.dll"
 	"${STK_UWP_BIN_DIR}/dxil.dll"
 	"${STK_UWP_BIN_DIR}/libgallium_wgl.dll"
-	"${STK_UWP_BIN_DIR}/libglapi.dll"
 	"${STK_UWP_BIN_DIR}/z-1.dll"
 )
 	stk_uwp_deploy_file("${runtime_file}" ".")
@@ -246,3 +244,14 @@ target_link_libraries(supertuxkart
 
 message(STATUS "SuperTuxKart UWP scaffold configured from ${STK_REPO_ROOT}")
 message(STATUS "UWP wrapper files are attached to the real SuperTuxKart target.")
+
+# GX94: use the import libraries paired with the packaged mbedTLS DLLs.
+target_link_libraries(supertuxkart
+    "${STK_REPO_ROOT}/dependencies-win-x86_64/lib/libmbedtls.lib"
+    "${STK_REPO_ROOT}/dependencies-win-x86_64/lib/libmbedx509.lib")
+
+target_sources(supertuxkart PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/uwp/gizmoxr_stream.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/uwp/gizmoxr_stream.cpp" TARGET_DIRECTORY supertuxkart PROPERTIES COMPILE_OPTIONS "/ZW")
+target_link_libraries(supertuxkart d3d11.lib dxgi.lib mfplat.lib mf.lib mfuuid.lib)
+
+target_link_options(supertuxkart PRIVATE /NODEFAULTLIB:vccorlib /NODEFAULTLIB:msvcrt vccorlib.lib msvcrt.lib)

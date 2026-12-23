@@ -31,6 +31,10 @@
   */
 class CameraNormal : public Camera
 {
+#ifdef UWP_BUILD
+    bool gx81Restore = false;
+    irr::core::vector3df gx81Target, gx81Up, gx81AppliedTarget, gx81AppliedUp;
+#endif
 
 private:
 

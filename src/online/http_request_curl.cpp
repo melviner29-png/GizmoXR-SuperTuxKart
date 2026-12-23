@@ -103,6 +103,32 @@ size_t curlWriteCallback(void *contents, size_t size,
     return size * nmemb;
 }   // curlWriteCallback
 
+#if defined(UWP_BUILD) && defined(_MSC_VER)
+// GX94: the Windows import library exposes the default profile as DLL data.
+// Use opaque C types so no private mbedTLS structure layout is assumed.
+namespace GX94
+{
+    struct mbedtls_ssl_config;
+    struct mbedtls_x509_crt_profile;
+    extern "C"
+    {
+        extern __declspec(dllimport) const mbedtls_x509_crt_profile
+            mbedtls_x509_crt_profile_default;
+        __declspec(dllimport) void __cdecl mbedtls_ssl_conf_cert_profile(
+            mbedtls_ssl_config*, const mbedtls_x509_crt_profile*);
+    }
+
+    static CURLcode configure(CURL*, void* config, void*)
+    {
+        if (!config)
+            return CURLE_SSL_CONNECT_ERROR;
+        mbedtls_ssl_conf_cert_profile(static_cast<mbedtls_ssl_config*>(config),
+                                     &mbedtls_x509_crt_profile_default);
+        return CURLE_OK;
+    }
+}
+#endif
+
 // ----------------------------------------------------------------------------
 void Online::HTTPRequest::operation()
 {
@@ -134,7 +160,7 @@ void Online::HTTPRequest::operation()
     {
         Log::error("HTTPRequest", "Error setting CAINFO to '%s'",
             ci.c_str());
-        Log::error("HTTPRequest", "Error: '%s'.", error,
+        Log::error("HTTPRequest", "GX92 CAINFO error %d: %s", static_cast<int>(error),
             curl_easy_strerror(error));
     }
     std::string host = "Host: " + StringUtils::getHostNameFromURL(m_url);
@@ -191,7 +217,66 @@ void Online::HTTPRequest::operation()
     const std::string& uagent = StringUtils::getUserAgentString();
     curl_easy_setopt(curl_session, CURLOPT_USERAGENT, uagent.c_str());
 
+#if defined(UWP_BUILD) && defined(_MSC_VER)
+    const auto* gx94 = curl_version_info(CURLVERSION_NOW);
+    if (gx94 && gx94->ssl_version &&
+        std::string(gx94->ssl_version) == "mbedTLS/3.5.2")
+    {
+        const CURLcode setup = curl_easy_setopt(curl_session,
+            CURLOPT_SSL_CTX_FUNCTION, &GX94::configure);
+        if (setup != CURLE_OK)
+            Log::error("HTTPRequest", "GX94 profile setup failed: %s",
+                       curl_easy_strerror(setup));
+    }
+#endif
+#ifdef UWP_BUILD
+    // GX92: keep account errors classified locally.
+    char gx92_detail[CURL_ERROR_SIZE] = {};
+    curl_easy_setopt(curl_session, CURLOPT_ERRORBUFFER, gx92_detail);
+#endif
     m_result_code = curl_easy_perform(curl_session);
+#ifdef UWP_BUILD
+    if (!m_download_assets_request || m_result_code != CURLE_OK)
+    {
+        long http = -1, verify = -1;
+        if (curl_easy_getinfo(curl_session, CURLINFO_RESPONSE_CODE, &http) != CURLE_OK)
+            http = -1;
+        if (curl_easy_getinfo(curl_session, CURLINFO_SSL_VERIFYRESULT, &verify) != CURLE_OK)
+            verify = -1;
+        const auto* info = curl_version_info(CURLVERSION_NOW);
+        const std::string detail(gx92_detail);
+        const char* reason = "unspecified";
+        const char* const hints[] = {
+            "unable to get local issuer certificate", "unable to verify the first certificate",
+            "self-signed certificate", "certificate has expired", "not yet valid",
+            "subject alternative name", "does not match", "no alternative certificate",
+            "error setting certificate file", "error reading ca cert",
+            "CERT_TRUST_IS_UNTRUSTED_ROOT", "CERT_TRUST_IS_PARTIAL_CHAIN",
+            "CERT_TRUST_IS_NOT_TIME_VALID", "CERT_TRUST_REVOCATION_STATUS_UNKNOWN",
+            "CERT_TRUST_IS_OFFLINE_REVOCATION", "CRYPT_E_NO_REVOCATION_CHECK",
+            "CRYPT_E_REVOCATION_OFFLINE", "SEC_E_UNTRUSTED_ROOT",
+            "SEC_E_WRONG_PRINCIPAL", "SEC_E_CERT_EXPIRED", "0x80092012", "0x80092013",
+            "0x800B0109", "0x800B0101", "0x80090325", "0x80090322",
+            "Could not resolve host", "Failed to connect", "timed out"
+        };
+        for (const char* hint : hints)
+        {
+            if (detail.find(hint) != std::string::npos)
+            {
+                reason = hint;
+                break;
+            }
+        }
+        if (m_result_code == CURLE_OK)
+            reason = "transfer-complete";
+        Log::info("HTTPRequest",
+            "GX92 kind=%s curl=%d http=%ld verify=%ld ca_setopt=%d tls=%s detail=%s",
+            m_download_assets_request ? "asset" :
+                (m_parameters.empty() ? "empty-post" : "form-post"),
+            static_cast<int>(m_result_code), http, verify, static_cast<int>(error),
+            info && info->ssl_version ? info->ssl_version : "unknown", reason);
+    }
+#endif
     Request::operation();
 
     if (fout)

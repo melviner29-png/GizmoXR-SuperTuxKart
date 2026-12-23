@@ -235,15 +235,19 @@ void TextBoxWidget::setActive(bool active)
 EventPropagation TextBoxWidget::onActivationInput(const int playerID)
 {
 #if defined(UWP_BUILD)
-    // Only hand Irrlicht the field once the player actually edits it.
-    GUIEngine::getGUIEnv()->setFocus(m_element);
-    setWithinATextBox(true);
-#endif
-
+    // GX91: render keys inside the streamed game, avoiding the OS overlay.
+    if (m_element && m_element->isEnabled() && !GUIEngine::ScreenKeyboard::isActive())
+    {
+        auto* keyboard = new GUIEngine::ScreenKeyboard(
+            0.88f, 0.42f, static_cast<MyCGUIEditBox*>(m_element));
+        keyboard->init();
+    }
+#else
     if (GUIEngine::ScreenKeyboard::shouldUseScreenKeyboard())
     {
         ((MyCGUIEditBox*)m_element)->openScreenKeyboard();
     }
+#endif
 
     // The onWidgetActivated() wasn't used at all before, so always block
     // event to avoid breaking something

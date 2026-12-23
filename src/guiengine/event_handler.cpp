@@ -311,6 +311,14 @@ void EventHandler::processGUIAction(const PlayerAction action,
 
         case PA_RESCUE:
         case PA_MENU_CANCEL:
+#ifdef UWP_BUILD
+            // GX91: consume B here so it cannot also leave the account screen.
+            if (ScreenKeyboard::isActive())
+            {
+                ScreenKeyboard::onEscapePressed();
+                break;
+            }
+#endif
             if (!isWithinATextBox())
             {
                 GUIEngine::getStateManager()->escapePressed();

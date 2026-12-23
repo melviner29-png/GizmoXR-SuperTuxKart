@@ -27,6 +27,22 @@
 
 #include <ISceneManager.h>
 #include <IVideoDriver.h>
+#include <ICameraSceneNode.h>
+#include <cmath>
+#include "utils/log.hpp"
+#ifdef UWP_BUILD
+extern "C" bool GizmoXRBeginStereoFrame();
+extern "C" bool GizmoXRCaptureEye(int,int,int);
+extern "C" bool GX52Enable(int,int);
+extern "C" bool GX52Capture(const float*);
+extern "C" long long GX52Clock();
+extern "C" void GX74Record(int,long long);
+extern "C" void GX75BeginDraw();
+extern "C" void GX75EndDraw();
+extern "C" void GX52Stats(long long,bool);
+extern "C" bool GizmoXRIsPoseReady();
+extern "C" void GizmoXRSkipNextSceneAnimation();
+#endif
 
 void FixedPipelineRenderer::onLoadWorld()
 {
@@ -63,6 +79,56 @@ void FixedPipelineRenderer::render(float dt, bool is_loading)
         camera->activate();
         rg->preRenderCallback(camera);   // adjusts start referee
 
+#ifdef UWP_BUILD
+
+        const bool gxEligible=!is_loading && world->getPhase()<WorldStatus::RESULT_DISPLAY_PHASE && Camera::getNumCameras()==1;
+const bool gxPoseReady=gxEligible && GizmoXRIsPoseReady();
+const bool gxFrameReady=gxPoseReady && GizmoXRBeginStereoFrame();
+const int gxState=!gxEligible?0:!gxPoseReady?1:!gxFrameReady?2:3;
+static unsigned int gxSeen=0;
+if(!(gxSeen & (1u<<gxState))){gxSeen|=1u<<gxState; Log::info("GizmoXR","Stereo gate=%d loading=%d cameras=%u",gxState,(int)is_loading,(unsigned int)Camera::getNumCameras());}
+if(gxFrameReady){
+            auto* node=camera->getCameraSceneNode();
+            const auto pos=node->getPosition(), target=node->getTarget();
+            const auto original=node->getProjectionMatrix();
+            const bool ortho=node->isOrthogonal();
+            auto right=node->getUpVector().crossProduct(target-pos); right.normalize();
+            const auto size=irr_driver->getActualScreenSize();
+            const bool gxWide=!ortho && GX52Enable(size.Width,size.Height);
+            const long long gxStart=GX52Clock();
+            bool gxUsedWide=false;
+            for(int eye=gxWide?-1:0;eye<2;++eye){
+                if(eye==1 || (gxWide && eye==0)){
+                    irr_driver->getVideoDriver()->beginScene(true,true,irr_driver->getClearColor());
+                    irr_driver->getVideoDriver()->enableMaterial2D();
+                    GizmoXRSkipNextSceneAnimation();
+                }
+                const auto offset=right*((eye<0?0.0f:(eye==0?-0.5f:0.5f))*0.06485f);
+                node->setPosition(pos+offset); node->updateAbsolutePosition(); node->setTarget(target+offset);
+                float l=eye==0?-1.60033453f:-0.96568877f,r=eye==0?0.96568877f:1.60033453f;
+                if(eye<0){l=-1.93f;r=1.93f;}
+                float d=std::tan(-0.9599f),u=std::tan(0.7679f);
+                auto projection=original;
+                projection[0]=2.0f/(r-l); projection[5]=2.0f/(u-d);
+                projection[8]=-(r+l)/(r-l); projection[9]=-(u+d)/(u-d);
+                node->setProjectionMatrix(projection,false);
+                camera->activate();
+                if(eye<0) GX75BeginDraw();
+                const long long gx74SceneStart=GX52Clock();
+                irr_driver->getSceneManager()->drawAll();
+                if(eye<0){
+                    GX74Record(0,GX52Clock()-gx74SceneStart);
+                    GX75EndDraw();
+                    gxUsedWide=GX52Capture(node->getProjectionMatrix().pointer());
+                    if(gxUsedWide)break;
+                    continue; // Re-render both native eyes on failure, without advancing animation.
+                }
+                const bool gxCaptured=GizmoXRCaptureEye(eye,size.Width,size.Height); static unsigned int gxCaptureSeen=0; const unsigned int gxBit=1u<<(eye*2+(gxCaptured?1:0)); if(!(gxCaptureSeen & gxBit)){gxCaptureSeen|=gxBit; Log::info("GizmoXR","Eye=%d capture=%d size=%dx%d",eye,(int)gxCaptured,(int)size.Width,(int)size.Height);}
+            }
+            GX52Stats(gxStart,gxUsedWide);
+            node->setPosition(pos); node->updateAbsolutePosition(); node->setTarget(target); node->setProjectionMatrix(original,ortho); node->render();
+        } else
+#endif
         irr_driver->getSceneManager()->drawAll();
 
         PROFILER_POP_CPU_MARKER();

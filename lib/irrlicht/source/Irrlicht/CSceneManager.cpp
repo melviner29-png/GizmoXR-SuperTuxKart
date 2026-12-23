@@ -1101,6 +1101,10 @@ u32 CSceneManager::registerNodeForRendering(ISceneNode* node, E_SCENE_NODE_RENDE
 
 //! This method is called just before the rendering process of the whole scene.
 //! draws all scene nodes
+#ifdef UWP_BUILD
+static bool gxSkipNextSceneAnimation=false;
+extern "C" void GizmoXRSkipNextSceneAnimation(){gxSkipNextSceneAnimation=true;}
+#endif
 void CSceneManager::drawAll(u32 flags)
 {
 	if (!Driver)
@@ -1125,7 +1129,12 @@ void CSceneManager::drawAll(u32 flags)
 	Driver->setAllowZWriteOnTransparent(Parameters.getAttributeAsBool( ALLOW_ZWRITE_ON_TRANSPARENT) );
 
 	// do animations and other stuff.
-	OnAnimate(os::Timer::getTime());
+	#ifdef UWP_BUILD
+    if(!gxSkipNextSceneAnimation) OnAnimate(os::Timer::getTime());
+    gxSkipNextSceneAnimation=false;
+#else
+    OnAnimate(os::Timer::getTime());
+#endif
 
 	/*!
 		First Scene Node for prerendering should be the active camera

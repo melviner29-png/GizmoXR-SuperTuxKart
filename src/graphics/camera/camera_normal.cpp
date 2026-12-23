@@ -18,6 +18,10 @@
 //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "graphics/camera/camera_normal.hpp"
+#ifdef UWP_BUILD
+extern "C" bool GizmoXRGetCameraPose(float* p,float* center);
+extern "C" void GX80CameraState(int,bool,bool);
+#endif
 
 #include "audio/sfx_manager.hpp"
 #include "config/stk_config.hpp"
@@ -29,6 +33,9 @@
 #include "karts/abstract_kart.hpp"
 #include "karts/explosion_animation.hpp"
 #include "karts/kart.hpp"
+#include "karts/kart_model.hpp"
+#include <IAnimatedMeshSceneNode.h>
+#include <IBoneSceneNode.h>
 #include "karts/kart_properties.hpp"
 #include "karts/skidding.hpp"
 #include "tracks/track.hpp"
@@ -322,6 +329,17 @@ void CameraNormal::getCameraSettings(Mode mode,
  */
 void CameraNormal::update(float dt)
 {
+#ifdef UWP_BUILD
+    // Restore only values still owned by our last overlay. Keep external camera edits.
+    if (gx81Restore)
+    {
+        gx81Restore = false;
+        if (m_camera->getTarget() == gx81AppliedTarget)
+            m_camera->setTarget(gx81Target);
+        if (m_camera->getUpVector() == gx81AppliedUp)
+            m_camera->setUpVector(gx81Up);
+    }
+#endif
     Camera::update(dt);
     if(!m_kart) return;
 
@@ -366,6 +384,78 @@ void CameraNormal::update(float dt)
         getCameraSettings(m_last_smooth_mode, &above_kart, &cam_angle, &side_way,
                                               &distance, &smoothing, &cam_roll_angle);
         moveCamera(dt, false, cam_angle, distance);
+    }
+
+    #ifdef UWP_BUILD
+    GX80CameraState(static_cast<int>(getMode()),m_kart->getKartAnimation()!=nullptr,getMode()==CM_NORMAL);
+#endif
+#ifdef UWP_BUILD
+    // GX82. Apply head rotation after the game positions the camera.
+    if (getMode() == CM_FALLING ||
+        (getMode() == CM_NORMAL && m_kart->getKartAnimation()) ||
+        (getMode() == CM_REVERSE && !m_kart->getKartAnimation() &&
+         !UserConfigParams::m_reverse_look_use_soccer_cam))
+    {
+        using V81 = irr::core::vector3df;
+        const V81 eye81 = m_camera->getPosition();
+        const V81 target81 = m_camera->getTarget();
+        const V81 up81 = m_camera->getUpVector();
+        V81 z81 = target81 - eye81;
+        const float distance81 = z81.getLength();
+        if (distance81 > 0.0001f)
+        {
+            z81.normalize();
+            V81 x81 = up81.crossProduct(z81);
+            if (x81.getLengthSQ() > 0.000001f)
+            {
+                x81.normalize();
+                const V81 y81 = z81.crossProduct(x81);
+                float pose81[6] = {}, center81[3] = {};
+                if (GizmoXRGetCameraPose(pose81, center81))
+                {
+                    btQuaternion head81, neutral81;
+                    head81.setEuler(pose81[0]*DEGREE_TO_RAD, pose81[1]*DEGREE_TO_RAD, pose81[2]*DEGREE_TO_RAD);
+                    neutral81.setEuler(center81[0]*DEGREE_TO_RAD, center81[1]*DEGREE_TO_RAD, center81[2]*DEGREE_TO_RAD);
+                    head81 = neutral81.inverse() * head81;
+                    head81.normalize();
+                    const auto rotate81 = [&](const btVector3& axis) -> V81 {
+                        const btVector3 v = quatRotate(head81, axis);
+                        return x81*float(v.x()) + y81*float(v.y()) + z81*float(v.z());
+                    };
+                    gx81Target = target81;
+                    gx81Up = up81;
+                    m_camera->setTarget(eye81 + rotate81(btVector3(0,0,1))*distance81);
+                    m_camera->setUpVector(rotate81(btVector3(0,1,0)));
+                    gx81AppliedTarget = m_camera->getTarget();
+                    gx81AppliedUp = m_camera->getUpVector();
+                    gx81Restore = true;
+                }
+            }
+        }
+    }
+#endif
+    // GizmoXR first-person prototype
+    if (getMode() == CM_NORMAL && !m_kart->getKartAnimation())
+    {
+        const btTransform t = m_kart->getSmoothedTrans();
+        m_camera->setNearValue(0.05f);
+#ifdef UWP_BUILD
+        float pose[6] = {};
+        float gxCenter[3]={}; if (GizmoXRGetCameraPose(pose,gxCenter)) {
+            btQuaternion head;
+            head.setEuler(pose[0]*DEGREE_TO_RAD, pose[1]*DEGREE_TO_RAD, pose[2]*DEGREE_TO_RAD); btQuaternion gxNeutral; gxNeutral.setEuler(gxCenter[0]*DEGREE_TO_RAD,gxCenter[1]*DEGREE_TO_RAD,gxCenter[2]*DEGREE_TO_RAD); head=gxNeutral.inverse()*head; head.normalize();
+            btVector3 eye(pose[3], 1.0f+pose[4], 0.65f+pose[5]);
+            btVector3 forward = quatRotate(head, btVector3(0,0,1));
+            btVector3 up = quatRotate(head, btVector3(0,1,0));
+            core::vector3df eye_world = Vec3(t(eye)).toIrrVector(); m_camera->setPosition(eye_world);
+            m_camera->setTarget(eye_world + Vec3(t.getBasis()*(forward*10.0f)).toIrrVector());
+            m_camera->setUpVector(Vec3(t.getBasis()*up).toIrrVector());
+            return;
+        }
+#endif
+        m_camera->setPosition(Vec3(t(Vec3(0, 1.0f, 0.45f))).toIrrVector());
+        m_camera->setTarget(Vec3(t(Vec3(0, 1.0f, 10.45f))).toIrrVector());
+        m_camera->setUpVector(Vec3(t.getBasis() * Vec3(0, 1, 0)).toIrrVector());
     }
 }   // update
 

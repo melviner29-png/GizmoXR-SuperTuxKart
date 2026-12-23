@@ -50,6 +50,13 @@
 #include "../../lib/irrlicht/source/Irrlicht/os.h"
 #include <IVideoDriver.h>
 #include <algorithm>
+#include <cmath>
+#ifdef UWP_BUILD
+extern "C" bool GizmoXRBeginStereoFrame();
+extern "C" bool GizmoXRCaptureEye(int,int,int);
+extern "C" void GX50Probe(int,int,int,int,const float*,const float*,float,float);
+extern "C" bool GizmoXRIsPoseReady();
+#endif
 
 // ----------------------------------------------------------------------------
 void ShaderBasedRenderer::setRTT(RTT* rtts)
@@ -747,6 +754,27 @@ void ShaderBasedRenderer::render(float dt, bool is_loading)
         rg->preRenderCallback(camera);   // adjusts start referee
         irr_driver->getSceneManager()->setActiveCamera(camnode);
 
+#ifdef UWP_BUILD
+
+        const bool gxStereo=!is_loading && world->getPhase()<WorldStatus::RESULT_DISPLAY_PHASE && Camera::getNumCameras()==1 && GizmoXRIsPoseReady() && GizmoXRBeginStereoFrame();
+        const core::vector3df gxPos=camnode->getPosition(), gxTarget=camnode->getTarget();
+        const core::matrix4 gxOriginal=camnode->getProjectionMatrix();
+        const bool gxOrtho=camnode->isOrthogonal();
+        core::vector3df gxRight=camnode->getUpVector().crossProduct(gxTarget-gxPos); gxRight.normalize();
+        for(int gxEye=0; gxEye<(gxStereo?2:1); ++gxEye) {
+            if(gxStereo){
+                if(gxEye==1) SP::sp_cur_buf_id[cam]=(SP::sp_cur_buf_id[cam]+1)%3;
+                const core::vector3df offset=gxRight*((gxEye==0?-0.5f:0.5f)*0.06485f);
+                camnode->setPosition(gxPos+offset); camnode->updateAbsolutePosition(); camnode->setTarget(gxTarget+offset);
+                float l=gxEye==0?-1.60033453f:-0.96568877f, r=gxEye==0?0.96568877f:1.60033453f;
+                float d=std::tan(-0.9599f), u=std::tan(0.7679f);
+                core::matrix4 projection=gxOriginal;
+                projection[0]=2.0f/(r-l); projection[5]=2.0f/(u-d);
+                projection[8]=-(r+l)/(r-l); projection[9]=-(u+d)/(u-d);
+                camnode->setProjectionMatrix(projection,false);
+                if(!CVS->isDeferredEnabled()){glBindFramebuffer(GL_FRAMEBUFFER,irr_driver->getDefaultFramebuffer()); prepareForwardRenderer(); camera->activate(true);}
+            }
+#endif
         computeMatrixesAndCameras(camnode, m_rtts->getWidth(), m_rtts->getHeight());
         if (CVS->isDeferredEnabled())
         {
@@ -774,6 +802,20 @@ void ShaderBasedRenderer::render(float dt, bool is_loading)
 
         // Save projection-view matrix for the next frame
         camera->setPreviousPVMatrix(irr_driver->getProjViewMatrix());
+#ifdef UWP_BUILD
+            if(gxStereo){
+                const auto size=irr_driver->getActualScreenSize();
+                GX50Probe(gxEye,size.Width,size.Height,CVS->isDeferredEnabled()?3:2,
+                    camnode->getViewMatrix().pointer(),camnode->getProjectionMatrix().pointer(),
+                    camnode->getNearValue(),camnode->getFarValue());
+                GizmoXRCaptureEye(gxEye,size.Width,size.Height);
+            }
+        }
+        if(gxStereo){
+            camnode->setPosition(gxPos); camnode->updateAbsolutePosition(); camnode->setTarget(gxTarget); camnode->setProjectionMatrix(gxOriginal,gxOrtho);
+            camnode->render();
+        }
+#endif
 
         PROFILER_POP_CPU_MARKER();
 

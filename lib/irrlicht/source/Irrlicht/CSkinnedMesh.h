@@ -196,6 +196,10 @@ private:
 
 		f32 LastAnimatedFrame;
 		bool SkinnedLastFrame;
+                unsigned long long gx75LastDraw=0;
+                f32 gx75LastFrame=0.f;
+                f32 gx75LastStrength=0.f;
+                bool gx76ReuseEligible=false;
 
 		E_INTERPOLATION_MODE InterpolationMode:8;
 

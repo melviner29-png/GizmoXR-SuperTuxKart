@@ -387,6 +387,7 @@ enum MultitouchControls
 #endif
 
 #ifdef UWP_BUILD
+#define STK_UWP_DEFAULT_FORCE_LEGACY true
 #define STK_UWP_DEFAULT_TEXTURE_COMPRESSION false
 #define STK_UWP_DEFAULT_HD_TEXTURES 3
 #define STK_UWP_DEFAULT_GLOW true
@@ -404,6 +405,7 @@ enum MultitouchControls
 #define STK_UWP_DEFAULT_SHADOWS_RESOLUTION 1024
 #define STK_UWP_DEFAULT_DEGRADED_IBL false
 #else
+#define STK_UWP_DEFAULT_FORCE_LEGACY false
 #define STK_UWP_DEFAULT_TEXTURE_COMPRESSION true
 #define STK_UWP_DEFAULT_HD_TEXTURES 1
 #define STK_UWP_DEFAULT_GLOW false
@@ -697,7 +699,7 @@ namespace UserConfigParams
             PARAM_DEFAULT(  IntUserConfigParam(120, "max_fps",
                        &m_video_group, "Maximum fps, should be at least 60") );
     PARAM_PREFIX BoolUserConfigParam        m_force_legacy_device
-        PARAM_DEFAULT(BoolUserConfigParam(false, "force_legacy_device",
+        PARAM_DEFAULT(BoolUserConfigParam(STK_UWP_DEFAULT_FORCE_LEGACY, "force_legacy_device",
         &m_video_group, "Force OpenGL 2 context, even if OpenGL 3 is available."));
     PARAM_PREFIX BoolUserConfigParam        m_split_screen_horizontally
         PARAM_DEFAULT(BoolUserConfigParam(true, "split_screen_horizontally",

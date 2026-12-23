@@ -1,3 +1,4 @@
+#include <vector>
 // Copyright (C) 2002-2012 Nikolaus Gebhardt
 // This file is part of the "Irrlicht Engine".
 // For conditions of distribution and use, see copyright notice in irrlicht.h
@@ -976,6 +977,487 @@ void COpenGLDriver::createMaterialRenderers()
 
 
 //! presents the rendered scene on the screen, returns false if failed
+#ifdef UWP_BUILD
+extern "C" bool GizmoXRFrameWanted();
+extern "C" void GizmoXRSubmitBGRA(const unsigned char*,int,int);
+extern "C" long long GX42BeginReadback();
+extern "C" void GX42EndReadback(long long);
+extern "C" void GizmoXRSubmitStereoBGRA(const unsigned char*,const unsigned char*,int,int);
+static bool gxStereoSubmitted=false; extern "C" bool GX53StereoWanted();
+extern "C" bool GizmoXRBeginStereoFrame(){ gxStereoSubmitted=true; return GX53StereoWanted(); }
+extern "C" void GizmoXRDiagnosticLog(const char* msg);
+extern "C" void GizmoXRSubmitPackedBGRA(const unsigned char*,int,int); static bool GX43CheckCapabilities(){ static const bool supported=glBlitFramebuffer && glGenFramebuffers && glBindFramebuffer && glFramebufferTexture2D && glCheckFramebufferStatus && glDeleteFramebuffers; static bool reported=false; if(!reported){reported=true; GizmoXRDiagnosticLog(supported?"GX43 framebuffer capability: AVAILABLE":"GX43 framebuffer capability: UNAVAILABLE");} return supported; }
+static GLuint gx43Fbo=0,gx43Texture=0; static bool GX43InitFramebuffer(){ if(gx43Fbo) return true; if(!GX43CheckCapabilities()) return false; GLint oldRead=0,oldDraw=0,oldTex=0,oldUnpack=0; glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead); glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex); glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&oldUnpack); glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0); glGenTextures(1,&gx43Texture); glBindTexture(GL_TEXTURE_2D,gx43Texture); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1920,1080,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST); glGenFramebuffers(1,&gx43Fbo); glBindFramebuffer(GL_FRAMEBUFFER,gx43Fbo); glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,gx43Texture,0); bool ok=gx43Fbo && gx43Texture && glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE && glGetError()==GL_NO_ERROR; glBindFramebuffer(GL_READ_FRAMEBUFFER,oldRead); glBindFramebuffer(GL_DRAW_FRAMEBUFFER,oldDraw); glBindTexture(GL_TEXTURE_2D,oldTex); glBindBuffer(GL_PIXEL_UNPACK_BUFFER,oldUnpack); if(!ok){glDeleteFramebuffers(1,&gx43Fbo);glDeleteTextures(1,&gx43Texture);gx43Fbo=gx43Texture=0;} GizmoXRDiagnosticLog(ok?"GX43 stereo framebuffer READY":"GX43 stereo framebuffer FAILED"); return ok; }
+
+// GX51 fixed renderer only. Slots: centre, left, right. No cross-frame reuse.
+extern "C" unsigned char* GX50Storage(unsigned bytes);
+extern "C" void GX51Write(unsigned,unsigned,unsigned,unsigned,const float*);
+extern "C" void GX51Probe(int eye,int w,int h,unsigned frame,const float* view,const float* proj,float zn,float zf) {
+    static unsigned current=0;
+    static int width=0,height=0,expected=-1;
+    static float meta[120]={};
+    static unsigned char* buf=nullptr;
+    if(eye==0){current=frame;width=w;height=h;expected=0;}
+    if(eye!=expected || current!=frame || width!=w || height!=h){
+        expected=-1;
+        GX50Storage(0);
+        GizmoXRDiagnosticLog("GX51 incomplete triple");
+        return;
+    }
+    expected=-1;
+    if(w<16 || h<16 || w>4096 || h>4096 || !view || !proj) return;
+    GLint fbo=0,pbo=0,bits=0,rb=0,vp[4]={};
+    GLfloat range[2]={};
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&fbo);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pbo);
+    glGetIntegerv(GL_DEPTH_BITS,&bits);
+    glGetIntegerv(GL_READ_BUFFER,&rb);
+    glGetIntegerv(GL_VIEWPORT,vp);
+    glGetFloatv(GL_DEPTH_RANGE,range);
+    if(glGetError()!=GL_NO_ERROR || fbo || pbo || bits<=0 || vp[0] || vp[1] || vp[2]!=w || vp[3]!=h){
+        GizmoXRDiagnosticLog("GX51 skipped: need default framebuffer, full viewport, depth and no pack buffer");
+        return;
+    }
+    const unsigned plane=4u*w*h;
+    if(eye==0) buf=GX50Storage(5u*plane);
+    if(!buf){GizmoXRDiagnosticLog("GX51 allocation failed");return;}
+    const GLenum opts[]={GL_PACK_ALIGNMENT,GL_PACK_ROW_LENGTH,GL_PACK_SKIP_ROWS,GL_PACK_SKIP_PIXELS,GL_PACK_SWAP_BYTES};
+    GLint saved[5]={};
+    for(int i=0;i<5;++i) glGetIntegerv(opts[i],&saved[i]);
+    if(glGetError()!=GL_NO_ERROR){GizmoXRDiagnosticLog("GX51 pack query failed");return;}
+    for(int i=0;i<5;++i) glPixelStorei(opts[i],i==0?4:0);
+    glReadBuffer(GL_BACK);
+    GLenum err=glGetError();
+    if(err==GL_NO_ERROR){
+        glReadPixels(0,0,w,h,GL_BGRA,GL_UNSIGNED_BYTE,buf+eye*plane);
+        if(eye<2) glReadPixels(0,0,w,h,GL_DEPTH_COMPONENT,GL_FLOAT,buf+(3+eye)*plane);
+        err=glGetError();
+    }
+    glReadBuffer(rb);
+    for(int i=0;i<5;++i) glPixelStorei(opts[i],saved[i]);
+    if(err!=GL_NO_ERROR || glGetError()!=GL_NO_ERROR){GizmoXRDiagnosticLog("GX51 readback failed");return;}
+    float* m=meta+40*eye;
+    for(int i=0;i<16;++i){m[i]=view[i];m[16+i]=proj[i];}
+    m[32]=zn;m[33]=zf;m[34]=range[0];m[35]=range[1];
+    for(int i=0;i<4;++i)m[36+i]=static_cast<float>(vp[i]);
+    if(eye<2){expected=eye+1;return;}
+    GX51Write(w,h,frame,1,meta);
+    buf=GX50Storage(0);
+}
+// GX50: same stereo loop, before either eye is resized for streaming.
+extern "C" unsigned char* GX50Storage(unsigned bytes);
+extern "C" void GX50Write(unsigned w,unsigned h,unsigned frame,unsigned path,const float* meta);
+extern "C" void GX50Probe(int eye,int w,int h,int path,const float* view,const float* proj,float zn,float zf) {
+    static unsigned frame=0,attempts=0;
+    static bool paired=false,done=false;
+    static int width=0,height=0,renderer=0;
+    static unsigned char* buf=nullptr;
+    static float meta[2*40]={};
+    if(done) return;
+    if(eye==0){
+        paired=false;
+        if(++frame<600 || (frame-600)%60!=0) return;
+        if(attempts++>=3){done=true; GizmoXRDiagnosticLog("GX50 no complete pair"); return;}
+        width=w; height=h; renderer=path;
+    }else if(eye!=1 || !paired || width!=w || height!=h || renderer!=path) return;
+    paired=false;
+    if(w<16 || h<16 || w>4096 || h>4096 || !view || !proj) return;
+    GLint fbo=0,pbo=0,bits=0,rb=0,vp[4]={};
+    GLfloat range[2]={};
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&fbo);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pbo);
+    glGetIntegerv(GL_DEPTH_BITS,&bits);
+    glGetIntegerv(GL_READ_BUFFER,&rb);
+    glGetIntegerv(GL_VIEWPORT,vp);
+    glGetFloatv(GL_DEPTH_RANGE,range);
+    if(glGetError()!=GL_NO_ERROR || fbo || pbo || bits<=0 || vp[0] || vp[1] || vp[2]!=w || vp[3]!=h){
+        GizmoXRDiagnosticLog("GX50 skipped: need default framebuffer, full viewport, depth and no pack buffer");
+        return;
+    }
+    const unsigned plane=4u*w*h;
+    if(eye==0) buf=GX50Storage(3u*plane);
+    if(!buf){GizmoXRDiagnosticLog("GX50 allocation failed");return;}
+    const GLenum opts[]={GL_PACK_ALIGNMENT,GL_PACK_ROW_LENGTH,GL_PACK_SKIP_ROWS,GL_PACK_SKIP_PIXELS,GL_PACK_SWAP_BYTES};
+    GLint saved[5]={};
+    for(int i=0;i<5;++i) glGetIntegerv(opts[i],&saved[i]);
+    if(glGetError()!=GL_NO_ERROR){GizmoXRDiagnosticLog("GX50 pack query failed");return;}
+    for(int i=0;i<5;++i) glPixelStorei(opts[i],i==0?4:0);
+    glReadBuffer(GL_BACK);
+    GLenum err=glGetError();
+    if(err==GL_NO_ERROR){
+        glReadPixels(0,0,w,h,GL_BGRA,GL_UNSIGNED_BYTE,buf+eye*plane);
+        if(!eye) glReadPixels(0,0,w,h,GL_DEPTH_COMPONENT,GL_FLOAT,buf+2*plane);
+        err=glGetError();
+    }
+    glReadBuffer(rb);
+    for(int i=0;i<5;++i) glPixelStorei(opts[i],saved[i]);
+    if(err!=GL_NO_ERROR || glGetError()!=GL_NO_ERROR){GizmoXRDiagnosticLog("GX50 readback failed");return;}
+    float* m=meta+40*eye;
+    for(int i=0;i<16;++i){m[i]=view[i];m[16+i]=proj[i];}
+    m[32]=zn;m[33]=zf;m[34]=range[0];m[35]=range[1];
+    for(int i=0;i<4;++i)m[36+i]=static_cast<float>(vp[i]);
+    if(!eye){paired=true;return;}
+    done=true;
+    GX50Write(w,h,frame,path,meta);
+    buf=GX50Storage(0);
+}
+// GX49: one snapshot per app launch, before the left eye is packed.
+extern "C" void GX49SaveDepth(const float*, int, int);
+static void GX49Snapshot(int w, int h) {
+    static unsigned frames = 0;
+    if (frames >= 300 || w < 16 || h < 16 || w > 4096 || h > 4096) return;
+    if (++frames != 300) return;
+    GLint bound = 0, bits = 0;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &bound);
+    glGetIntegerv(GL_DEPTH_BITS, &bits);
+    if (bound || bits <= 0 || glGetError() != GL_NO_ERROR) {
+        GizmoXRDiagnosticLog("GX49 skipped: check pack buffer, depth bits or GL errors");
+        return;
+    }
+    float* z = nullptr;
+    z = new float[w*h];
+    const GLenum opts[] = { GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
+        GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS, GL_PACK_SWAP_BYTES };
+    GLint saved[5] = {};
+    for (int i=0; i<5; ++i) glGetIntegerv(opts[i], &saved[i]);
+    if (glGetError() != GL_NO_ERROR) {
+        delete[] z;
+        GizmoXRDiagnosticLog("GX49 unsupported pack state");
+        return;
+    }
+    for (int i=0; i<5; ++i) glPixelStorei(opts[i], i==0 ? 4 : 0);
+    GLenum err = glGetError();
+    if (err == GL_NO_ERROR) {
+        glReadPixels(0, 0, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, z);
+        err = glGetError();
+    }
+    for (int i=0; i<5; ++i) glPixelStorei(opts[i], saved[i]);
+    if (err == GL_NO_ERROR) GX49SaveDepth(z, w, h);
+    else GizmoXRDiagnosticLog("GX49 depth read failed");
+    delete[] z;
+}
+static bool GX43BlitEye(int eye,int w,int h){ if(eye<0 || eye>1 || !GX43InitFramebuffer()) return false; GLint oldRead=0,oldDraw=0,oldBuffer=0,samples=0; glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead); glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_READ_BUFFER,&oldBuffer); glGetIntegerv(GL_SAMPLES,&samples); if(oldRead || oldDraw || samples>1) return false; GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST); glDisable(GL_SCISSOR_TEST); glBindFramebuffer(GL_READ_FRAMEBUFFER,0); glReadBuffer(GL_BACK); glBindFramebuffer(GL_DRAW_FRAMEBUFFER,gx43Fbo); glDrawBuffer(GL_COLOR_ATTACHMENT0); glBlitFramebuffer(0,h,w,0,eye*960,0,(eye+1)*960,1080,GL_COLOR_BUFFER_BIT,GL_NEAREST); GLenum err=glGetError(); glBindFramebuffer(GL_DRAW_FRAMEBUFFER,oldDraw); glBindFramebuffer(GL_READ_FRAMEBUFFER,oldRead); glReadBuffer(oldBuffer); if(scissor) glEnable(GL_SCISSOR_TEST); return err==GL_NO_ERROR; }
+static bool GX43ReadPacked(GLuint pbo){ if(!gx43Fbo || !pbo) return false; GLint f=0,b=0,a=0,r=0,s=0,p=0,oldPbo=0; glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&f); glGetIntegerv(GL_READ_BUFFER,&b); glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&oldPbo); glGetIntegerv(GL_PACK_ALIGNMENT,&a); glGetIntegerv(GL_PACK_ROW_LENGTH,&r); glGetIntegerv(GL_PACK_SKIP_ROWS,&s); glGetIntegerv(GL_PACK_SKIP_PIXELS,&p); glBindFramebuffer(GL_READ_FRAMEBUFFER,gx43Fbo); glReadBuffer(GL_COLOR_ATTACHMENT0); glPixelStorei(GL_PACK_ALIGNMENT,1); glPixelStorei(GL_PACK_ROW_LENGTH,0); glPixelStorei(GL_PACK_SKIP_ROWS,0); glPixelStorei(GL_PACK_SKIP_PIXELS,0); glBindBuffer(GL_PIXEL_PACK_BUFFER,pbo); glReadPixels(0,0,1920,1080,GL_BGRA,GL_UNSIGNED_BYTE,nullptr); GLenum err=glGetError(); glBindBuffer(GL_PIXEL_PACK_BUFFER,oldPbo); glBindFramebuffer(GL_READ_FRAMEBUFFER,f); glReadBuffer(b); glPixelStorei(GL_PACK_ALIGNMENT,a); glPixelStorei(GL_PACK_ROW_LENGTH,r); glPixelStorei(GL_PACK_SKIP_ROWS,s); glPixelStorei(GL_PACK_SKIP_PIXELS,p); return err==GL_NO_ERROR; }
+static GLuint gx43Pbo[2]={0,0}; static GLsync gx43Fence[2]={nullptr,nullptr}; static int gx43Write=0; static long long gx43StartUs[2]={0,0};
+static unsigned long long gx55TrackingIds[2]={0,0};
+extern "C" unsigned long long GX55CameraTrackingId();
+extern "C" long long GX52Clock();
+extern "C" void GX74Record(int,long long);
+ static bool GX43InitPBO(){ if(gx43Pbo[0] && gx43Pbo[1]) return true; if(!glGenBuffers || !glBindBuffer || !glBufferData || !glDeleteBuffers || !glMapBufferRange || !glUnmapBuffer || !glFenceSync || !glClientWaitSync || !glDeleteSync) return false; GLint old=0; glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&old); glGenBuffers(2,gx43Pbo); bool ok=gx43Pbo[0] && gx43Pbo[1]; if(ok){for(int i=0;i<2;++i){glBindBuffer(GL_PIXEL_PACK_BUFFER,gx43Pbo[i]);glBufferData(GL_PIXEL_PACK_BUFFER,1920*1080*4,nullptr,GL_STREAM_READ);if(glGetError()!=GL_NO_ERROR){ok=false;break;}}} glBindBuffer(GL_PIXEL_PACK_BUFFER,old); if(!ok){glDeleteBuffers(2,gx43Pbo);gx43Pbo[0]=gx43Pbo[1]=0;} GizmoXRDiagnosticLog(ok?"GX43 packed PBO READY":"GX43 packed PBO FAILED"); return ok; }
+extern "C" void GX53SubmitWide(const unsigned char*,int,int,unsigned long long);
+static int GX43SubmitReady(int i,bool wide=false){ if(!gx43Fence[i]) return 1; GLenum r=glClientWaitSync(gx43Fence[i],0,0); if(r==GL_TIMEOUT_EXPIRED) return 0; if(r!=GL_ALREADY_SIGNALED && r!=GL_CONDITION_SATISFIED) return -1; GLint old=0; glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&old); glBindBuffer(GL_PIXEL_PACK_BUFFER,gx43Pbo[i]); const long long gx74MapStart=GX52Clock(); const unsigned char* data=static_cast<const unsigned char*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,1920*1080*4,GL_MAP_READ_BIT)); if(wide) GX74Record(3,GX52Clock()-gx74MapStart); if(!data){glBindBuffer(GL_PIXEL_PACK_BUFFER,old);return -1;} GX42EndReadback(gx43StartUs[i]); if(wide) GX53SubmitWide(data,1920,1080,gx55TrackingIds[i]); else GizmoXRSubmitPackedBGRA(data,1920,1080); GLboolean ok=glUnmapBuffer(GL_PIXEL_PACK_BUFFER); glBindBuffer(GL_PIXEL_PACK_BUFFER,old); glDeleteSync(gx43Fence[i]); gx43Fence[i]=nullptr; return ok?1:-1; }
+static void GX43Cleanup(){ for(int i=0;i<2;++i){if(gx43Fence[i]){glDeleteSync(gx43Fence[i]);gx43Fence[i]=nullptr;}} if(gx43Pbo[0] || gx43Pbo[1])glDeleteBuffers(2,gx43Pbo); gx43Pbo[0]=gx43Pbo[1]=0; if(gx43Fbo)glDeleteFramebuffers(1,&gx43Fbo); if(gx43Texture)glDeleteTextures(1,&gx43Texture); gx43Fbo=gx43Texture=0; gx43Write=0; }
+struct GXAsyncStereoSlot { long long startUs=0; GLuint buffers[2]={0,0}; GLsync fence=nullptr; int width=0,height=0; }; static GXAsyncStereoSlot gxAsyncSlots[2]; static int gxAsyncWrite=0; static bool gxAsyncDisabled=false;
+static void GXAsyncCleanup(){ for(auto& slot:gxAsyncSlots){ if(slot.fence){glDeleteSync(slot.fence);slot.fence=nullptr;} if(slot.buffers[0] || slot.buffers[1]){glDeleteBuffers(2,slot.buffers);} slot.buffers[0]=slot.buffers[1]=0; slot.width=slot.height=0;} gxAsyncWrite=0; }
+static bool GXAsyncInit(int w,int h){ if(!glGenBuffers || !glBindBuffer || !glBufferData || !glDeleteBuffers || !glMapBufferRange || !glUnmapBuffer || !glFenceSync || !glClientWaitSync || !glDeleteSync) return false; GLint old=0; glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&old); if(old) return false; GXAsyncCleanup(); for(auto& slot:gxAsyncSlots){glGenBuffers(2,slot.buffers); if(!slot.buffers[0] || !slot.buffers[1]){glBindBuffer(GL_PIXEL_PACK_BUFFER,0);GXAsyncCleanup();return false;} for(int e=0;e<2;++e){glBindBuffer(GL_PIXEL_PACK_BUFFER,slot.buffers[e]);glBufferData(GL_PIXEL_PACK_BUFFER,static_cast<GLsizeiptr>(w)*h*4,nullptr,GL_STREAM_READ);if(glGetError()!=GL_NO_ERROR){glBindBuffer(GL_PIXEL_PACK_BUFFER,0);GXAsyncCleanup();return false;}} slot.width=w;slot.height=h;} glBindBuffer(GL_PIXEL_PACK_BUFFER,0);GizmoXRDiagnosticLog("GX PBO buffers initialized");return true;}
+static int GXAsyncReady(GXAsyncStereoSlot& slot){if(!slot.fence)return 0; GLenum result=glClientWaitSync(slot.fence,0,0); if(result==GL_ALREADY_SIGNALED || result==GL_CONDITION_SATISFIED)return 1; if(result==GL_TIMEOUT_EXPIRED)return 0; GizmoXRDiagnosticLog("GX PBO fence wait failed");return -1;}
+static bool GXAsyncSubmit(GXAsyncStereoSlot& slot){static std::vector<unsigned char> pixels[2]; const size_t bytes=static_cast<size_t>(slot.width)*slot.height*4; for(int e=0;e<2;++e){pixels[e].resize(bytes);glBindBuffer(GL_PIXEL_PACK_BUFFER,slot.buffers[e]);const unsigned char* data=static_cast<const unsigned char*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,bytes,GL_MAP_READ_BIT));if(!data){glBindBuffer(GL_PIXEL_PACK_BUFFER,0);return false;}std::copy(data,data+bytes,pixels[e].begin());GLboolean ok=glUnmapBuffer(GL_PIXEL_PACK_BUFFER);glBindBuffer(GL_PIXEL_PACK_BUFFER,0);if(!ok)return false;}glDeleteSync(slot.fence);slot.fence=nullptr;GX42EndReadback(slot.startUs);
+GizmoXRSubmitStereoBGRA(pixels[0].data(),pixels[1].data(),slot.width,slot.height);return true;}
+static bool GXAsyncReadEye(GXAsyncStereoSlot& slot,int eye){
+    if(eye==0) slot.startUs=GX42BeginReadback();
+    GLint a,r,s,p,b;glGetIntegerv(GL_PACK_ALIGNMENT,&a);glGetIntegerv(GL_PACK_ROW_LENGTH,&r);glGetIntegerv(GL_PACK_SKIP_ROWS,&s);glGetIntegerv(GL_PACK_SKIP_PIXELS,&p);glGetIntegerv(GL_READ_BUFFER,&b);glPixelStorei(GL_PACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ROW_LENGTH,0);glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);glBindBuffer(GL_PIXEL_PACK_BUFFER,slot.buffers[eye]);glReadBuffer(GL_BACK);glReadPixels(0,0,slot.width,slot.height,GL_BGRA,GL_UNSIGNED_BYTE,nullptr);GLenum err=glGetError();glBindBuffer(GL_PIXEL_PACK_BUFFER,0);glReadBuffer(b);glPixelStorei(GL_PACK_ALIGNMENT,a);glPixelStorei(GL_PACK_ROW_LENGTH,r);glPixelStorei(GL_PACK_SKIP_ROWS,s);glPixelStorei(GL_PACK_SKIP_PIXELS,p);return err==GL_NO_ERROR;}
+static bool GizmoXRCaptureEyeSync(int eye,int w,int h) {
+    static long long startUs=0;
+    if(eye==0) startUs=GX42BeginReadback();
+     static bool gxChecked=false; if(!gxChecked){ gxChecked=true; const bool supported=glGenBuffers && glBindBuffer && glBufferData && glDeleteBuffers && glMapBufferRange && glUnmapBuffer && glFenceSync && glClientWaitSync && glDeleteSync; GizmoXRDiagnosticLog(supported ? "GX PBO capability: AVAILABLE" : "GX PBO capability: UNAVAILABLE"); }
+    static std::vector<unsigned char> images[2];
+    static int leftW=0,leftH=0;
+    if(eye==0){leftW=0;leftH=0;}
+    if(eye<0 || eye>1 || w<=0 || h<=0 || w>4096 || h>4096) return false;
+    if(eye==1 && (leftW!=w || leftH!=h)) return false;
+    GLint fbo=0,pbo=0; glGetIntegerv(0x8CAA,&fbo); glGetIntegerv(0x88ED,&pbo);
+    if(fbo || pbo) return false;
+    images[eye].resize(static_cast<size_t>(w)*h*4);
+    GLint a,r,s,p,b;
+    glGetIntegerv(GL_PACK_ALIGNMENT,&a); glGetIntegerv(GL_PACK_ROW_LENGTH,&r); glGetIntegerv(GL_PACK_SKIP_ROWS,&s); glGetIntegerv(GL_PACK_SKIP_PIXELS,&p); glGetIntegerv(GL_READ_BUFFER,&b);
+    glPixelStorei(GL_PACK_ALIGNMENT,1); glPixelStorei(GL_PACK_ROW_LENGTH,0); glPixelStorei(GL_PACK_SKIP_ROWS,0); glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+    glReadBuffer(GL_BACK); glReadPixels(0,0,w,h,GL_BGRA,GL_UNSIGNED_BYTE,images[eye].data());
+    glReadBuffer(b); glPixelStorei(GL_PACK_ALIGNMENT,a); glPixelStorei(GL_PACK_ROW_LENGTH,r); glPixelStorei(GL_PACK_SKIP_ROWS,s); glPixelStorei(GL_PACK_SKIP_PIXELS,p);
+    if(eye==0){leftW=w;leftH=h;}
+    else {GX42EndReadback(startUs); GizmoXRSubmitStereoBGRA(images[0].data(),images[1].data(),w,h); gxStereoSubmitted=true; leftW=leftH=0;}
+    return true;
+}
+// GX52 - single wide view to top-down SBS. Reuses GX43's FBO and two PBO slots.
+extern "C" bool GX52NativeRequested();
+namespace gx52 {
+static GLuint program=0,vao=0,tex[2]={};
+static GLint optics=-1;
+static bool disabled=false;
+static unsigned sent=0,busy=0;
+static const char* vs=R"GLSL(#version 130
+void main(){
+    vec2 p=vec2(gl_VertexID==1?3.0:-1.0,gl_VertexID==2?3.0:-1.0);
+    gl_Position=vec4(p,0.0,1.0);
+}
+)GLSL";
+static const char* fs=R"GLSL(#version 130
+uniform sampler2D rgbTex;
+uniform sampler2D zTex;
+// Centre projection P00, P22, P32 (array index 14), half eye separation
+uniform vec4 optics;
+out vec4 result;
+float shiftAt(float x,int y){
+    float d=texelFetch(zTex,ivec2(clamp(int(floor(x)),0,1919),y),0).r;
+    float inverseZ=max(0.0,((2.0*d-1.0)-optics.y)/optics.z);
+    return min(160.0,960.0*optics.x*optics.w*inverseZ);
+}
+void main(){
+    float side=gl_FragCoord.x<960.0?-1.0:1.0;
+    float u=mod(gl_FragCoord.x,960.0)/480.0-1.0;
+    int y=1079-int(gl_FragCoord.y);
+    // GX51 uses mirrored outer/inner angles 0.9425 and 0.6981 radians.
+    float ray=(u+side*0.24732657)/0.77941615;
+    float origin=960.0*(1.0+optics.x*ray);
+    float a=shiftAt(origin,y);
+    float b=shiftAt(origin+side*a,y);
+    float c=shiftAt(origin+side*b,y);
+    // An oscillating inverse lookup signals a depth edge. Prefer the
+    // more distant sample for the uncovered side instead of stretching foreground.
+    float shift=abs(c-b)>1.5?min(c,b):c;
+    float x=clamp(origin+side*shift,0.5,1919.5);
+    if(abs(c-b)>1.5){
+        // Disocclusion: walk toward background in the epipolar row.
+        float other=max(c,b);
+        float best=1000.0;
+        for(int i=0;i<5;++i){
+            float probe=mix(shift,other,float(i)*0.25);
+            float sx=clamp(origin+side*probe,0.5,1919.5);
+            float z=shiftAt(sx,y);
+            float score=abs(z-probe)+0.35*z;
+            if(score<best){best=score;x=sx;}
+        }
+    }
+    result=vec4(textureLod(rgbTex,vec2(x/1920.0,(float(y)+0.5)/1080.0),0.0).rgb,1.0);
+}
+)GLSL";
+
+static GLuint compileStage(GLenum stage,const char* text){
+    GLuint sh=glCreateShader(stage);
+    if(!sh)return 0;
+    glShaderSource(sh,1,&text,nullptr);
+    glCompileShader(sh);
+    GLint ok=0;
+    glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
+    if(!ok){
+        char info[512]={};
+        glGetShaderInfoLog(sh,511,nullptr,info);
+        GizmoXRDiagnosticLog("GX52 shader compilation failed");
+        GizmoXRDiagnosticLog(info);
+        glDeleteShader(sh);
+        return 0;
+    }
+    return sh;
+}
+static bool init(){
+    GLuint v=compileStage(GL_VERTEX_SHADER,vs),f=compileStage(GL_FRAGMENT_SHADER,fs);
+    if(v && f)program=glCreateProgram();
+    if(program){
+        glAttachShader(program,v);glAttachShader(program,f);
+        glLinkProgram(program);
+    }
+    if(v)glDeleteShader(v);
+    if(f)glDeleteShader(f);
+    if(!program)return false;
+    GLint linked=0;
+    glGetProgramiv(program,GL_LINK_STATUS,&linked);
+    if(!linked){
+        char info[512]={};
+        glGetProgramInfoLog(program,511,nullptr,info);
+        GizmoXRDiagnosticLog(info);
+        return false;
+    }
+    glUseProgram(program);
+    GLint rgb=glGetUniformLocation(program,"rgbTex"),depth=glGetUniformLocation(program,"zTex");
+    optics=glGetUniformLocation(program,"optics");
+    if(rgb<0 || depth<0 || optics<0)return false;
+    glUniform1i(rgb,0);glUniform1i(depth,1);
+    glGenVertexArrays(1,&vao);
+    glGenTextures(2,tex);
+    if(!vao || !tex[0] || !tex[1])return false;
+    for(int i=0;i<2;++i){
+        glActiveTexture(GL_TEXTURE0+i);
+        glBindTexture(GL_TEXTURE_2D,tex[i]);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,i?GL_NEAREST:GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,i?GL_NEAREST:GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D,0,i?GL_DEPTH_COMPONENT24:GL_RGBA8,1920,1080,0,
+                     i?GL_DEPTH_COMPONENT:GL_RGBA,i?GL_UNSIGNED_INT:GL_UNSIGNED_BYTE,nullptr);
+    }
+    return glGetError()==GL_NO_ERROR;
+}
+static bool draw(const float* p){
+    GLint oldActive=0,oldProgram=0,oldVAO=0,oldUnpack=0,oldRead=0,oldTex[2]={},oldSampler[2]={};
+    GLint viewport[4]={},depthBits=0,samples=0,readFbo=0,drawFbo=0,poly[2]={};
+    GLfloat range[2]={};
+    GLboolean mask[4]={};
+    const GLenum flags[]={GL_DEPTH_TEST,GL_STENCIL_TEST,GL_CULL_FACE,GL_BLEND,
+        GL_SCISSOR_TEST,GL_COLOR_LOGIC_OP,GL_RASTERIZER_DISCARD,GL_FRAMEBUFFER_SRGB,GL_DITHER};
+    GLboolean enabled[sizeof(flags)/sizeof(flags[0])]={};
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&readFbo);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&drawFbo);
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    glGetIntegerv(GL_DEPTH_BITS,&depthBits);
+    glGetIntegerv(GL_SAMPLES,&samples);
+    glGetIntegerv(GL_POLYGON_MODE,poly);
+    glGetFloatv(GL_DEPTH_RANGE,range);
+    if(glGetError()!=GL_NO_ERROR || readFbo || drawFbo || depthBits<16 || samples>1 ||
+       viewport[0] || viewport[1] || viewport[2]!=1920 || viewport[3]!=1080 ||
+       poly[0]!=GL_FILL || poly[1]!=GL_FILL || range[0]!=0 || range[1]!=1){
+        GizmoXRDiagnosticLog("GX52 unsupported framebuffer, viewport or depth state");
+        return false;
+    }
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&oldActive);
+    glGetIntegerv(GL_CURRENT_PROGRAM,&oldProgram);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&oldVAO);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&oldUnpack);
+    glGetIntegerv(GL_READ_BUFFER,&oldRead);
+    glGetBooleanv(GL_COLOR_WRITEMASK,mask);
+    for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)enabled[i]=glIsEnabled(flags[i]);
+    if(glGetError()!=GL_NO_ERROR)return false;
+    for(int i=0;i<2;++i){
+        glActiveTexture(GL_TEXTURE0+i);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex[i]);
+        if(glBindSampler)glGetIntegerv(GL_SAMPLER_BINDING,&oldSampler[i]);
+    }
+    glActiveTexture(oldActive);
+    if(glGetError()!=GL_NO_ERROR)return false;
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+    bool ok=program!=0 || init();
+    if(ok){
+        glReadBuffer(GL_BACK);
+        for(int i=0;i<2;++i){
+            glActiveTexture(GL_TEXTURE0+i);
+            if(glBindSampler)glBindSampler(i,0);
+            glBindTexture(GL_TEXTURE_2D,tex[i]);
+            glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,1920,1080);
+        }
+        ok=glGetError()==GL_NO_ERROR;
+        if(!ok)GizmoXRDiagnosticLog("GX52 colour/depth copy failed");
+    }
+    if(ok){
+        for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])glDisable(flags[i]);
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,gx43Fbo);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glBindVertexArray(vao);
+        glUseProgram(program);
+        glUniform4f(optics,p[0],p[10],p[14],0.032425f);
+        ok=glGetError()==GL_NO_ERROR;
+        if(ok)glDrawArrays(GL_TRIANGLES,0,3);
+        ok=(glGetError()==GL_NO_ERROR) && ok;
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,drawFbo);
+        glColorMask(mask[0],mask[1],mask[2],mask[3]);
+        for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])glEnable(flags[i]);
+    }
+    glBindVertexArray(oldVAO);
+    glUseProgram(oldProgram);
+    glReadBuffer(oldRead);
+    for(int i=0;i<2;++i){
+        glActiveTexture(GL_TEXTURE0+i);
+        glBindTexture(GL_TEXTURE_2D,oldTex[i]);
+        if(glBindSampler)glBindSampler(i,oldSampler[i]);
+    }
+    glActiveTexture(oldActive);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER,oldUnpack);
+    return glGetError()==GL_NO_ERROR && ok;
+}
+static bool fallback(const char* why){
+    disabled=true;
+    GizmoXRDiagnosticLog(why);
+    GizmoXRDiagnosticLog("GX52 native stereo fallback for this launch");
+    if(program)glDeleteProgram(program);
+    if(vao)glDeleteVertexArrays(1,&vao);
+    if(tex[0] || tex[1])glDeleteTextures(2,tex);
+    program=vao=tex[0]=tex[1]=0;
+    return false;
+}
+}
+extern "C" bool GX52Enable(int w,int h){
+    if(gx52::disabled)return false;
+    static const bool nativeMode=GX52NativeRequested();
+    if(nativeMode){gx52::disabled=true;GizmoXRDiagnosticLog("GX52 native stereo requested");return false;}
+    if(w!=1920 || h!=1080 || !glCreateShader || !glCreateProgram || !glUseProgram ||
+       !glGenVertexArrays || !glBindVertexArray || !glDeleteVertexArrays || !glActiveTexture ||
+       !glCopyTexSubImage2D || !glUniform4f || !glDrawArrays || !glFenceSync)
+        return gx52::fallback("GX52 unsupported size or GL functions");
+    return true;
+}
+// GX72: give the just-captured wide frame one extra nonblocking poll after swap.
+static int gx72Slot=-1;
+static void GX72AfterSwap(){
+    const int slot=gx72Slot;
+    gx72Slot=-1;
+    static unsigned checks=0,submitted=0,pending=0,older=0;
+    static bool off=false;
+    if(off || slot<0 || gx52::disabled || slot!=(gx43Write^1) || !gx43Fence[slot])return;
+    ++checks;
+    // GX83: poll only the oldest outstanding frame. Never wait or submit twice.
+    static unsigned olderSent=0;
+    const bool hasOlder=gx43Fence[gx43Write]!=nullptr;
+    if(hasOlder)++older;
+    const int result=GX43SubmitReady(hasOlder ? gx43Write : slot,true);
+    if(result<0){
+        off=true;
+        GizmoXRDiagnosticLog("GX83 post-swap poll failed, reverting to capture-time polls");
+        return;
+    }
+    if(result==0)++pending;
+    else {
+        ++submitted;
+        if(hasOlder)++olderSent;
+    }
+    if(checks==1 || checks%300==0){
+        char msg[160];
+        sprintf_s(msg,sizeof(msg),"GX83 post-swap checks=%u submitted=%u pending=%u older=%u olderSent=%u",
+                  checks,submitted,pending,older,olderSent);
+        GizmoXRDiagnosticLog(msg);
+    }
+}
+extern "C" bool GX52Capture(const float* p){
+    gx72Slot=-1;
+    if(!p || !(p[0]>0.5180f && p[0]<0.5183f && p[8]==0.f && p[11]==1.f &&
+                p[10]>=1.f && p[10]<1.1f && p[14]<0.f))
+        return gx52::fallback("GX52 incompatible projection");
+    if(!GX43InitPBO() || !GX43InitFramebuffer()){
+        GX43Cleanup();
+        return gx52::fallback("GX52 packed buffers unavailable");
+    }
+    int ready=GX43SubmitReady(gx43Write,true);
+    if(ready==0){
+        if(++gx52::busy%120==0)GizmoXRDiagnosticLog("GX52 PBO busy x120");
+        return true;
+    }
+    if(ready<0 || GX43SubmitReady(gx43Write^1,true)<0){
+        GX43Cleanup();
+        return gx52::fallback("GX52 PBO submit failed");
+    }
+    gx55TrackingIds[gx43Write]=GX55CameraTrackingId(); gx43StartUs[gx43Write]=GX42BeginReadback();
+    const long long gx74ReconStart=GX52Clock();
+    if(!gx52::draw(p))return gx52::fallback("GX52 GPU pass failed");
+    GX74Record(1,GX52Clock()-gx74ReconStart);
+    const long long gx74ReadStart=GX52Clock();
+    if(!GX43ReadPacked(gx43Pbo[gx43Write]))return gx52::fallback("GX52 readback failed");
+    GX74Record(2,GX52Clock()-gx74ReadStart);
+    gx43Fence[gx43Write]=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+    if(!gx43Fence[gx43Write]){
+        GX43Cleanup();
+        return gx52::fallback("GX52 fence failed");
+    }
+    glFlush();
+    gx72Slot=gx43Write;
+    gx43Write^=1;
+    if(++gx52::sent==1 || gx52::sent%300==0){
+        char msg[128];
+        sprintf_s(msg,sizeof(msg),"GX52 GPU stereo queued=%u busy=%u",gx52::sent,gx52::busy);
+        GizmoXRDiagnosticLog(msg);
+    }
+    return true;
+}
+
+static int GX43CaptureEye(int eye,int w,int h){ static bool disabled=false,left=false; if(disabled)return -1; if(eye==0){left=false;if(!GX43InitPBO() || !GX43InitFramebuffer()){GX43Cleanup();disabled=true;return -1;} int r=GX43SubmitReady(gx43Write); if(r<0){GX43Cleanup();disabled=true;return -1;} if(r==0)return 0; r=GX43SubmitReady(gx43Write^1); if(r<0){GX43Cleanup();disabled=true;return -1;} gx55TrackingIds[gx43Write]=0; gx43StartUs[gx43Write]=GX42BeginReadback(); if(!GX43BlitEye(0,w,h)){GX43Cleanup();disabled=true;return -1;} left=true;return 1;} if(!left)return 0; left=false; if(!GX43BlitEye(1,w,h) || !GX43ReadPacked(gx43Pbo[gx43Write])){GX43Cleanup();disabled=true;GizmoXRDiagnosticLog("GX43 GPU packing fallback");return 0;} gx43Fence[gx43Write]=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0); if(!gx43Fence[gx43Write]){GX43Cleanup();disabled=true;return 0;} glFlush();gx43Write^=1;return 1;}
+extern "C" bool GizmoXRCaptureEye(int eye,int w,int h){static bool gxDepthTested=false; if(!gxDepthTested && eye==0 && w>=16 && h>=16){ GLint fbo=0,pbo=0,bits=0; glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&fbo); glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pbo); if(!fbo && !pbo && glGetError()==GL_NO_ERROR){ gxDepthTested=true; glGetIntegerv(GL_DEPTH_BITS,&bits); float lo=1.0f,hi=0.0f; int valid=0; for(int y=0;y<8;++y){for(int x=0;x<8;++x){float d=-1.0f; glReadPixels((2*x+1)*w/16,(2*y+1)*h/16,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&d); if(glGetError()==GL_NO_ERROR && d>=0.0f && d<=1.0f){if(d<lo)lo=d;if(d>hi)hi=d;++valid;}}} char msg[160]; sprintf_s(msg,sizeof(msg),"GX48 depth probe: bits=%d valid=%d/64 min=%.6f max=%.6f",bits,valid,lo,hi); GizmoXRDiagnosticLog(msg);}}if(eye>=0 && eye<=1 && w>0 && h>0 && w<=4096 && h<=4096){int gx43=GX43CaptureEye(eye,w,h);if(gx43>=0)return gx43==1;}static bool left=false;static bool syncPair=false;if(eye<0 || eye>1 || w<=0 || h<=0 || w>4096 || h>4096)return false;if(eye==0){left=false;syncPair=false;}if(gxAsyncDisabled || syncPair)return GizmoXRCaptureEyeSync(eye,w,h);GLint fbo=0,pbo=0;glGetIntegerv(0x8CAA,&fbo);glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pbo);if(fbo || pbo)return false;if(eye==0){if(gxAsyncSlots[0].width!=w || gxAsyncSlots[0].height!=h){if(!GXAsyncInit(w,h)){gxAsyncDisabled=true;return GizmoXRCaptureEyeSync(eye,w,h);}}auto& pending=gxAsyncSlots[gxAsyncWrite^1];auto& current=gxAsyncSlots[gxAsyncWrite];GXAsyncStereoSlot* slots[2]={&current,&pending};for(auto* slot:slots){if(slot->fence){int ready=GXAsyncReady(*slot);if(ready<0 || (ready==1 && !GXAsyncSubmit(*slot))){GXAsyncCleanup();gxAsyncDisabled=true;GizmoXRDiagnosticLog("GX PBO fallback activated");return GizmoXRCaptureEyeSync(eye,w,h);}if(ready==0){if(slot==&pending && !current.fence)break;static unsigned long long skips=0;if(++skips%120==0){char msg[128];sprintf_s(msg,sizeof(msg),"GX PBO busy skips=%llu",skips);GizmoXRDiagnosticLog(msg);}return false;}}}}auto& slot=gxAsyncSlots[gxAsyncWrite];if(eye==1 && (!left || slot.width!=w || slot.height!=h))return false;if(!GXAsyncReadEye(slot,eye)){GXAsyncCleanup();gxAsyncDisabled=true;left=false;GizmoXRDiagnosticLog("GX PBO readback failed");return eye==0 ? GizmoXRCaptureEyeSync(eye,w,h) : false;}if(eye==0){left=true;return true;}left=false;slot.fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);if(!slot.fence){GXAsyncCleanup();gxAsyncDisabled=true;return false;}glFlush();gxAsyncWrite^=1;return true;}
+#endif
 bool COpenGLDriver::endScene()
 {
 	CNullDriver::endScene();
@@ -1014,7 +1496,26 @@ bool COpenGLDriver::endScene()
 #ifdef _IRR_COMPILE_WITH_SDL_DEVICE_
 	if (DeviceType == EIDT_SDL)
 	{
-		SDL_GL_SwapWindow(SDLDevice->getWindow());
+		#ifdef UWP_BUILD
+const bool stereoSubmitted=gxStereoSubmitted; gxStereoSubmitted=false;
+if(!stereoSubmitted && GizmoXRFrameWanted()){
+    int w=0,h=0; SDL_GL_GetDrawableSize(SDLDevice->getWindow(),&w,&h);
+    GLint fbo=0,pbo=0; glGetIntegerv(0x8CAA,&fbo); glGetIntegerv(0x88ED,&pbo);
+    if(w>0 && h>0 && w<=4096 && h<=4096 && !fbo && !pbo){
+        static std::vector<unsigned char> pixels; pixels.resize(static_cast<size_t>(w)*h*4);
+        GLint alignment,rowLength,skipRows,skipPixels,readBuffer;
+        glGetIntegerv(GL_PACK_ALIGNMENT,&alignment); glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength); glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows); glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels); glGetIntegerv(GL_READ_BUFFER,&readBuffer);
+        glPixelStorei(GL_PACK_ALIGNMENT,1); glPixelStorei(GL_PACK_ROW_LENGTH,0); glPixelStorei(GL_PACK_SKIP_ROWS,0); glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+        glReadBuffer(GL_BACK); glReadPixels(0,0,w,h,GL_BGRA,GL_UNSIGNED_BYTE,pixels.data());
+        glReadBuffer(readBuffer); glPixelStorei(GL_PACK_ALIGNMENT,alignment); glPixelStorei(GL_PACK_ROW_LENGTH,rowLength); glPixelStorei(GL_PACK_SKIP_ROWS,skipRows); glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);
+        GizmoXRSubmitBGRA(pixels.data(),w,h);
+    }
+}
+#endif
+SDL_GL_SwapWindow(SDLDevice->getWindow());
+#ifdef UWP_BUILD
+    GX72AfterSwap();
+#endif
 		return true;
 	}
 #endif

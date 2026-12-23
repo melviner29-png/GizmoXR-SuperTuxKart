@@ -98,7 +98,7 @@ void CSkinnedMesh::animateMesh(f32 frame, f32 blend)
 {
 	if (LastAnimatedFrame==frame)
 	{
-		SkinnedLastFrame=false;
+		gx76ReuseEligible=SkinnedLastFrame && frame>=0.f && blend==1.f; SkinnedLastFrame=false;
 		return;
 	}
 
@@ -106,7 +106,7 @@ void CSkinnedMesh::animateMesh(f32 frame, f32 blend)
 		return;
 
 	LastAnimatedFrame=frame;
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 
 	if (blend<=0.f)
 		return; //No need to animate
@@ -227,7 +227,7 @@ void CSkinnedMesh::buildAllLocalAnimatedMatrices()
 			joint->LocalAnimatedMatrix=joint->LocalMatrix;
 		}
 	}
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 }
 
 
@@ -454,6 +454,12 @@ void CSkinnedMesh::getFrameData(f32 frame, SJoint *joint,
 //--------------------------------------------------------------------------
 
 //! Preforms a software skin on this mesh based of joint positions
+#ifdef UWP_BUILD
+extern "C" long long GX52Clock();
+extern "C" unsigned long long GX75DrawId();
+extern "C" void GX75SkinRecord(long long,bool);
+extern "C" void GX76CacheHit();
+#endif
 void CSkinnedMesh::skinMesh(f32 strength)
 {
 	if (!HasAnimation || SkinnedLastFrame)
@@ -461,7 +467,15 @@ void CSkinnedMesh::skinMesh(f32 strength)
 
 	//----------------
 	// This is marked as "Temp!".  A shiny dubloon to whomever can tell me why.
-	buildAllGlobalAnimatedMatrices();
+	#ifdef UWP_BUILD
+        const unsigned long long draw75=GX75DrawId();
+        const bool repeated75=draw75 && gx75LastDraw==draw75 && gx75LastFrame==LastAnimatedFrame && gx75LastStrength==strength;
+        if(gx76ReuseEligible && repeated75 && strength==1.f){gx76ReuseEligible=false; SkinnedLastFrame=true; GX76CacheHit(); return;}
+        gx76ReuseEligible=false;
+        gx75LastDraw=0;
+        const long long start75=draw75?GX52Clock():0;
+#endif
+        buildAllGlobalAnimatedMatrices();
 	//-----------------
 
 	SkinnedLastFrame=true;
@@ -492,6 +506,9 @@ void CSkinnedMesh::skinMesh(f32 strength)
 		(*SkinningBuffers)[i]->setDirty(EBT_VERTEX);
 
 	updateBoundingBox();
+#ifdef UWP_BUILD
+        if(draw75){GX75SkinRecord(GX52Clock()-start75,repeated75); gx75LastDraw=draw75; gx75LastFrame=LastAnimatedFrame; gx75LastStrength=strength;}
+#endif
 }
 
 void CSkinnedMesh::skinJoint(SJoint *joint, SJoint *parentJoint, f32 strength)
@@ -770,7 +787,7 @@ void CSkinnedMesh::calculateGlobalMatrices(SJoint *joint,SJoint *parentJoint)
 
 	for (u32 j=0; j<joint->Children.size(); ++j)
 		calculateGlobalMatrices(joint->Children[j],joint);
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 }
 
 
@@ -883,7 +900,7 @@ void CSkinnedMesh::checkForAnimation()
 		// normalize weights
 		normalizeWeights();
 	}
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 }
 
 
@@ -894,7 +911,7 @@ void CSkinnedMesh::finalize()
 
 	// Make sure we recalc the next frame
 	LastAnimatedFrame=-1;
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 
 	//calculate bounding box
 	for (i=0; i<LocalBuffers.size(); ++i)
@@ -1315,7 +1332,7 @@ void CSkinnedMesh::transferJointsToMesh(const core::array<IBoneSceneNode*> &join
 	}
 	// Make sure we recalc the next frame
 	LastAnimatedFrame=-1;
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 }
 
 
@@ -1330,7 +1347,7 @@ void CSkinnedMesh::transferOnlyJointsHintsToMesh(const core::array<IBoneSceneNod
 		joint->scaleHint=node->scaleHint;
 		joint->rotationHint=node->rotationHint;
 	}
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 }
 
 
@@ -1374,7 +1391,7 @@ void CSkinnedMesh::addJoints(core::array<IBoneSceneNode*> &jointChildSceneNodes,
 
 		bone->drop();
 	}
-	SkinnedLastFrame=false;
+	gx76ReuseEligible=SkinnedLastFrame=false;
 }
 
 void CSkinnedMesh::freeMeshVertexBuffer()
